@@ -1,0 +1,45 @@
+package com.example.biobridge.data.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class GroundingSource(
+    val title: String,
+    val uri: String,
+    val domain: String = ""
+)
+
+@Serializable
+data class ExerciseItem(
+    val name: String,
+    val sets: Int,
+    val repsOrDuration: String,
+    val jointSafetyNote: String,
+    val recoveryTip: String = "",
+    val isAdaptedForRecovery: Boolean = false
+)
+
+@Serializable
+data class WorkoutDay(
+    val dayNumber: Int,
+    val dayName: String,
+    val focus: String,
+    val originalDurationMinutes: Int = 30,
+    val adaptedDurationMinutes: Int = 30,
+    val intensity: String = "LOW_TO_MODERATE",
+    val exercises: List<ExerciseItem> = emptyList(),
+    val safetyAdaptations: List<String> = emptyList()
+)
+
+@Serializable
+data class WorkoutPlan(
+    val id: String,
+    val weekTitle: String,
+    val summary: String,
+    val days: List<WorkoutDay>,
+    val groundingSources: List<GroundingSource> = emptyList(),
+    val cloudModelUsed: String = "gemini-2.5-flash",
+    val latencyMs: Long = 0L,
+    val isOfflineCached: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)

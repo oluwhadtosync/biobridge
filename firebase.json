@@ -1,0 +1,18 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "anonymous": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Biobridge",
+        "supportEmail": "oluwhadtosync@gmail.com",
+        "authorizedRedirectUris": [
+          "https:\/\/biobridge-fd73.firebaseapp.com\/__\/auth\/handler"
+        ]
+      }
+    }
+  }
+}

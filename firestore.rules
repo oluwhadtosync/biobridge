@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.email == "oluwhadtosync@gmail.com" && request.auth.token.email_verified == true;
+    }
+
+    match /users/{uid} {
+      allow read, write: if isOwner(uid) || isAdmin();
+
+      match /constraintVectors/{vectorId} {
+        allow read, write: if isOwner(uid) || isAdmin();
+      }
+
+      match /workoutPlans/{planId} {
+        allow read, write: if isOwner(uid) || isAdmin();
+      }
+
+      match /telemetryLogs/{logId} {
+        allow read, write: if isOwner(uid) || isAdmin();
+      }
+    }
+  }
+}

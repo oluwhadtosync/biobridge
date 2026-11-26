@@ -1,0 +1,23 @@
+*.iml
+.gradle
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+build.log
+
+# Firebase & Secrets
+google-services.json
+app/google-services.json
+*.keystore
+*.jks
+.suicode
+BACKEND.md
+# Firebase, set up by Backend: config and local files, kept out of git
+.firebase/
+firebase-debug.log

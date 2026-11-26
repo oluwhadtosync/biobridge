@@ -1,0 +1,13 @@
+{
+  "database": "firebase",
+  "auth": ["email", "google", "anonymous"],
+  "firestore": true,
+  "rules": "firestore.rules",
+  "rulesSummary": [
+    "Users start in anonymous Guest Mode for zero-friction local privacy protection.",
+    "Each user can only read and write their own scrubbed constraint vectors, workout plans, and telemetry.",
+    "Raw health profiles, medication lists, and clinical symptoms remain strictly stored in on-device SQLite and are never sent to Firestore.",
+    "App administrator (oluwhadtosync@gmail.com) has management oversight."
+  ],
+  "serviceAccount": false
+}

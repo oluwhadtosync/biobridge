@@ -1,0 +1,124 @@
+package com.example.biobridge
+
+import com.example.biobridge.data.ai.HybridBioBridgeRouter
+import com.example.biobridge.data.ai.MorningReadinessGatekeeperService
+import com.example.biobridge.data.model.DailyCheckIn
+import com.example.biobridge.data.model.ExerciseItem
+import com.example.biobridge.data.model.WorkoutDay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReadinessScalingPolicyTest {
+
+    @Test
+    fun testLowReadinessScoreTriggersScalingDown() = runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        // 4 hours sleep, high soreness (8/10), low energy (3/10)
+        val checkIn = gatekeeper.evaluateDailyReadiness(
+            sleepHours = 4.0f,
+            sorenessLevel = 8,
+            energyLevel = 3,
+            flareNote = "Full body stiffness and fatigue",
+            threshold = 60L,
+            isOffline = true
+        )
+
+        assertTrue(checkIn.readinessScore < 60)
+        assertTrue(checkIn.isScaledDown)
+        assertTrue(checkIn.scaleReason.isNotBlank())
+    }
+
+    @Test
+    fun testWorkoutDayAdaptedCorrectlyOnLowReadiness() {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        val standardDay = WorkoutDay(
+            dayNumber = 1,
+            dayName = "Day 1 - Aerobic & Strength",
+            focus = "Compound strength and conditioning",
+            originalDurationMinutes = 35,
+            adaptedDurationMinutes = 35,
+            intensity = "MODERATE",
+            exercises = listOf(
+                ExerciseItem(
+                    name = "Romanian Deadlift",
+                    sets = 3,
+                    repsOrDuration = "10 reps",
+                    jointSafetyNote = "Hips back",
+                    recoveryTip = "Rest 60s"
+                ),
+                ExerciseItem(
+                    name = "Goblet Squat to Bench",
+                    sets = 3,
+                    repsOrDuration = "8 reps",
+                    jointSafetyNote = "Knee tracking",
+                    recoveryTip = "Rest 60s"
+                )
+            ),
+            safetyAdaptations = listOf("Standard warm-up")
+        )
+
+        val lowReadinessCheckIn = DailyCheckIn(
+            id = "checkin_1",
+            dateIso = "2026-11-23",
+            sleepHours = 4.5f,
+            sorenessLevel = 8,
+            energyLevel = 3,
+            readinessScore = 42,
+            isScaledDown = true,
+            scaleReason = "High fatigue detected."
+        )
+
+        val adaptedDay = gatekeeper.adaptWorkoutDay(standardDay, lowReadinessCheckIn)
+
+        // Duration should be reduced from 35 min to ~22 min
+        assertTrue(adaptedDay.adaptedDurationMinutes < 35)
+        assertEquals("LOW", adaptedDay.intensity)
+
+        // High load compound lifts should be swapped for isometric restorative holds
+        val hasIsometricSwap = adaptedDay.exercises.any { it.name.contains("Isometric", ignoreCase = true) }
+        assertTrue("Compound exercises must be swapped for gentle mobility/isometrics", hasIsometricSwap)
+
+        // Adaptations list should include Gatekeeper scaling note
+        val hasGatekeeperNote = adaptedDay.safetyAdaptations.any { it.contains("Gatekeeper") }
+        assertTrue(hasGatekeeperNote)
+    }
+
+    @Test
+    fun testHighReadinessPreservesOriginalWorkout() {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        val standardDay = WorkoutDay(
+            dayNumber = 1,
+            dayName = "Day 1 - Aerobic Foundation",
+            focus = "Aerobic base",
+            originalDurationMinutes = 30,
+            adaptedDurationMinutes = 30,
+            intensity = "LOW_TO_MODERATE",
+            exercises = emptyList()
+        )
+
+        val highReadinessCheckIn = DailyCheckIn(
+            id = "checkin_2",
+            dateIso = "2026-11-23",
+            sleepHours = 8.0f,
+            sorenessLevel = 2,
+            energyLevel = 8,
+            readinessScore = 88,
+            isScaledDown = false,
+            scaleReason = "Optimal readiness."
+        )
+
+        val resultDay = gatekeeper.adaptWorkoutDay(standardDay, highReadinessCheckIn)
+
+        assertEquals(30, resultDay.adaptedDurationMinutes)
+        assertFalse(highReadinessCheckIn.isScaledDown)
+    }
+}

@@ -1,0 +1,151 @@
+@file:OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
+
+package com.example.biobridge.data.ai
+
+import android.util.Log
+import com.example.biobridge.data.model.DailyCheckIn
+import com.example.biobridge.data.model.ExerciseItem
+import com.example.biobridge.data.model.WorkoutDay
+import com.google.firebase.ai.InferenceMode
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.UUID
+
+class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRouter) {
+    private val tag = "ReadinessGatekeeper"
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+
+    /**
+     * Brain 1B — Offline Morning Readiness Gatekeeper (ONLY_ON_DEVICE · Gemini Nano 4)
+     * Evaluates daily check-in (sleep, soreness, energy, flare note) completely on-device.
+     * Computes readiness score (0-100) and dynamically adapts today's workout.
+     */
+    suspend fun evaluateDailyReadiness(
+        sleepHours: Float,
+        sorenessLevel: Int,
+        energyLevel: Int,
+        flareNote: String,
+        threshold: Long = 60L,
+        allowNanoCloudFallback: Boolean = false,
+        isOffline: Boolean = false
+    ): DailyCheckIn {
+        val prompt = """
+        You are the Morning Readiness Gatekeeper (Gemini Nano 4).
+        Evaluate morning athlete check-in locally on-device:
+        - Sleep: $sleepHours hours
+        - Soreness: $sorenessLevel / 10
+        - Energy: $energyLevel / 10
+        - Flare note: "$flareNote"
+        
+        Readiness scale down threshold: $threshold
+        
+        Task:
+        1. Calculate readiness score (0 to 100).
+        2. If score < $threshold, set "isScaledDown": true, and provide adaptive recovery guidance.
+        3. If score >= $threshold, maintain regular schedule.
+        
+        Return STRICT JSON format:
+        {
+          "readinessScore": 72,
+          "isScaledDown": false,
+          "scaleReason": "Good sleep and recovery balance. Ready for scheduled routine."
+        }
+        """.trimIndent()
+
+        val result = router.executeInference(
+            prompt = prompt,
+            mode = InferenceMode.ONLY_ON_DEVICE,
+            taskType = "DAILY_READINESS_GATEKEEPER",
+            cloudModelName = "gemini-2.5-flash",
+            enableGrounding = false,
+            allowNanoCloudFallback = allowNanoCloudFallback,
+            maxTokens = 256,
+            isOffline = isOffline
+        )
+
+        return try {
+            val root = json.parseToJsonElement(result.text).jsonObject
+            val score = root["readinessScore"]?.jsonPrimitive?.intOrNull ?: 70
+            val isScaledDown = root["isScaledDown"]?.jsonPrimitive?.booleanOrNull ?: (score < threshold)
+            val reason = root["scaleReason"]?.jsonPrimitive?.content
+                ?: if (isScaledDown) "Recovery deficit detected; workout scaled down." else "Optimal readiness; workout maintained."
+
+            DailyCheckIn(
+                id = UUID.randomUUID().toString(),
+                dateIso = java.time.LocalDate.now().toString(),
+                sleepHours = sleepHours,
+                sorenessLevel = sorenessLevel,
+                energyLevel = energyLevel,
+                flareNote = flareNote,
+                readinessScore = score,
+                isScaledDown = isScaledDown,
+                scaleReason = reason,
+                createdAt = System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.e(tag, "Readiness evaluation error: ${e.message}")
+            val fallbackScore = (sleepHours * 8f + energyLevel * 4.5f - sorenessLevel * 4f).toInt().coerceIn(20, 95)
+            val isScaled = fallbackScore < threshold
+            DailyCheckIn(
+                id = UUID.randomUUID().toString(),
+                dateIso = java.time.LocalDate.now().toString(),
+                sleepHours = sleepHours,
+                sorenessLevel = sorenessLevel,
+                energyLevel = energyLevel,
+                flareNote = flareNote,
+                readinessScore = fallbackScore,
+                isScaledDown = isScaled,
+                scaleReason = if (isScaled) "Score below $threshold recovery line. Scaled down duration & joint load." else "Optimal recovery.",
+                createdAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    /**
+     * Dynamically scales today's cached workout day based on morning readiness.
+     * Zero cloud calls; strictly runs in memory on the device.
+     */
+    fun adaptWorkoutDay(day: WorkoutDay, checkIn: DailyCheckIn): WorkoutDay {
+        if (!checkIn.isScaledDown) {
+            return day.copy(adaptedDurationMinutes = day.originalDurationMinutes)
+        }
+
+        // Scale duration down by ~35%
+        val adaptedDuration = (day.originalDurationMinutes * 0.65f).toInt().coerceAtLeast(15)
+
+        // Swap high-load moves to joint mobility / isometric recovery
+        val adaptedExercises = day.exercises.map { exercise ->
+            if (exercise.name.contains("Deadlift", ignoreCase = true) || exercise.name.contains("Squat", ignoreCase = true)) {
+                ExerciseItem(
+                    name = "Gentle Supported Glute Isometric Holds",
+                    sets = 2,
+                    repsOrDuration = "8 reps (3s pause)",
+                    jointSafetyNote = "Low tension isometric recruitment replacing dynamic compound loading.",
+                    recoveryTip = "Maintain calm diaphragmatic breathing.",
+                    isAdaptedForRecovery = true
+                )
+            } else {
+                exercise.copy(
+                    sets = (exercise.sets - 1).coerceAtLeast(1),
+                    isAdaptedForRecovery = true
+                )
+            }
+        }
+
+        val adaptations = day.safetyAdaptations + listOf(
+            "Auto-scaled down by Gatekeeper (Score: ${checkIn.readinessScore}/100)",
+            "Duration shortened to ${adaptedDuration}m",
+            "Swapped compound loading for restorative joint mobility"
+        )
+
+        return day.copy(
+            adaptedDurationMinutes = adaptedDuration,
+            intensity = "LOW",
+            exercises = adaptedExercises,
+            safetyAdaptations = adaptations
+        )
+    }
+}
