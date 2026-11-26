@@ -7,6 +7,7 @@ import android.util.Log
 import com.example.biobridge.data.model.GroundingSource
 import com.example.biobridge.data.model.TelemetryLog
 import com.google.firebase.Firebase
+import com.google.firebase.ai.DownloadStatus
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
@@ -15,10 +16,14 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -51,6 +56,12 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
     private val _nanoStatus = MutableStateFlow("UNAVAILABLE")
     val nanoStatus: StateFlow<String> = _nanoStatus.asStateFlow()
 
+    private val _nanoDownloadProgress = MutableStateFlow<Int?>(null)
+    val nanoDownloadProgress: StateFlow<Int?> = _nanoDownloadProgress.asStateFlow()
+
+    private val routerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var downloadJob: Job? = null
+
     suspend fun checkOnDeviceModelReadiness(): String = withContext(Dispatchers.IO) {
         try {
             val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
@@ -68,14 +79,79 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 null -> "UNAVAILABLE"
                 else -> "UNAVAILABLE"
             }
-            _nanoStatus.value = statusStr
+            _nanoStatus.value = if (statusStr == "DOWNLOADING" && _nanoDownloadProgress.value != null) {
+                "DOWNLOADING (${_nanoDownloadProgress.value}%)"
+            } else {
+                statusStr
+            }
             _isNanoReady.value = (statusStr == "AVAILABLE")
+
+            // Auto-start download if downloadable on real hardware
+            if (statusStr == "DOWNLOADABLE") {
+                startOnDeviceModelDownload()
+            }
             statusStr
         } catch (e: Exception) {
             Log.d(tag, "AICore onDeviceExtension check: ${e.message}; hardware reported UNAVAILABLE.")
             _nanoStatus.value = "UNAVAILABLE"
             _isNanoReady.value = false
             "UNAVAILABLE"
+        }
+    }
+
+    fun startOnDeviceModelDownload() {
+        if (downloadJob?.isActive == true) return
+        downloadJob = routerScope.launch {
+            try {
+                Log.d(tag, "Initiating Gemini Nano download via firebase-ai-ondevice...")
+                _nanoStatus.value = "DOWNLOADING (0%)"
+                _nanoDownloadProgress.value = 0
+                val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                val onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
+                val generativeModel = firebaseAi.generativeModel(
+                    modelName = "gemini-2.5-flash",
+                    onDeviceConfig = onDeviceConfig
+                )
+                val ext = generativeModel.onDeviceExtension
+                if (ext != null) {
+                    var totalBytes = 1L
+                    ext.download().collect { downloadStatus ->
+                        when (downloadStatus) {
+                            is DownloadStatus.DownloadStarted -> {
+                                totalBytes = downloadStatus.bytesToDownload.coerceAtLeast(1L)
+                                _nanoStatus.value = "DOWNLOADING (0%)"
+                                _nanoDownloadProgress.value = 0
+                                Log.d(tag, "Gemini Nano download started: $totalBytes bytes total.")
+                            }
+                            is DownloadStatus.DownloadInProgress -> {
+                                val downloaded = downloadStatus.totalBytesDownloaded
+                                val percent = ((downloaded.toDouble() / totalBytes.toDouble()) * 100).toInt().coerceIn(0, 99)
+                                _nanoDownloadProgress.value = percent
+                                _nanoStatus.value = "DOWNLOADING ($percent%)"
+                            }
+                            is DownloadStatus.DownloadCompleted -> {
+                                _nanoDownloadProgress.value = null
+                                _nanoStatus.value = "AVAILABLE"
+                                _isNanoReady.value = true
+                                Log.i(tag, "Gemini Nano on-device model download complete. AICore is AVAILABLE.")
+                            }
+                            is DownloadStatus.DownloadFailed -> {
+                                _nanoDownloadProgress.value = null
+                                _nanoStatus.value = "DOWNLOADABLE"
+                                _isNanoReady.value = false
+                                Log.w(tag, "Gemini Nano download failed: ${downloadStatus.exception.message}")
+                            }
+                        }
+                    }
+                } else {
+                    _nanoDownloadProgress.value = null
+                    _nanoStatus.value = "UNAVAILABLE"
+                }
+            } catch (e: Exception) {
+                Log.e(tag, "Download initiation exception: ${e.message}")
+                _nanoDownloadProgress.value = null
+                _nanoStatus.value = "DOWNLOADABLE"
+            }
         }
     }
 
@@ -101,8 +177,12 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         val aicoreAvailable = (_nanoStatus.value == "AVAILABLE")
 
         if (mode == InferenceMode.ONLY_ON_DEVICE) {
+            // Re-check status cheaply before each ONLY_ON_DEVICE call
+            val freshStatus = checkOnDeviceModelReadiness()
+            val freshAicoreReady = (freshStatus == "AVAILABLE")
+
             // Task requires on-device privacy
-            if (aicoreAvailable) {
+            if (freshAicoreReady) {
                 // Real Gemini Nano 4 hardware inference
                 try {
                     val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
@@ -166,6 +246,54 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 actualSource = "LOCAL_FALLBACK"
                 reportedModelName = "Local Rule Fallback (No AICore)"
                 bytesSentToCloud = 0L
+            }
+        } else if (mode == InferenceMode.PREFER_ON_DEVICE) {
+            // Hybrid Non-PHI Feature: SDK dynamically determines on-device vs cloud execution
+            checkOnDeviceModelReadiness()
+            try {
+                val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                val onDeviceConfig = OnDeviceConfig(
+                    mode = InferenceMode.PREFER_ON_DEVICE,
+                    maxOutputTokens = maxTokens
+                )
+                val generativeModel = firebaseAi.generativeModel(
+                    modelName = cloudModelName,
+                    generationConfig = generationConfig {
+                        responseMimeType = "text/plain"
+                    },
+                    onDeviceConfig = onDeviceConfig
+                )
+                val response = generativeModel.generateContent(prompt)
+                val output = response.text
+                if (!output.isNullOrBlank()) {
+                    resultText = output
+                    val sourceEnum = response.inferenceSource
+                    actualSource = when (sourceEnum) {
+                        InferenceSource.ON_DEVICE -> "ON_DEVICE"
+                        InferenceSource.IN_CLOUD -> "IN_CLOUD"
+                        else -> if (_isNanoReady.value) "ON_DEVICE" else "IN_CLOUD"
+                    }
+                    if (actualSource == "ON_DEVICE") {
+                        reportedModelName = "Gemini Nano 4 (AICore)"
+                        isHardwareAccelerated = true
+                        bytesSentToCloud = 0L
+                    } else {
+                        reportedModelName = cloudModelName
+                        isHardwareAccelerated = false
+                        bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
+                    }
+                } else {
+                    throw IllegalStateException("Empty response from PREFER_ON_DEVICE model")
+                }
+            } catch (e: Exception) {
+                val errorMsg = e.message ?: e.javaClass.simpleName
+                Log.w(tag, "PREFER_ON_DEVICE fallback note ($errorMsg). Using local rule coach.")
+                val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                resultText = fallback.text
+                actualSource = "LOCAL_FALLBACK"
+                reportedModelName = "Local Rule Fallback (No AICore)"
+                bytesSentToCloud = 0L
+                cloudExceptionMessage = errorMsg
             }
         } else {
             // mode == ONLY_IN_CLOUD
@@ -243,11 +371,18 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             resultText.replace("\n", " ")
         }
 
+        val requestedModeStr = when (mode) {
+            InferenceMode.ONLY_ON_DEVICE -> "ONLY_ON_DEVICE"
+            InferenceMode.PREFER_ON_DEVICE -> "PREFER_ON_DEVICE"
+            InferenceMode.ONLY_IN_CLOUD -> "ONLY_IN_CLOUD"
+            else -> "PREFER_ON_DEVICE"
+        }
+
         val log = TelemetryLog(
             id = UUID.randomUUID().toString(),
             timestamp = System.currentTimeMillis(),
             taskType = taskType,
-            requestedMode = mode.toString(),
+            requestedMode = requestedModeStr,
             actualInferenceSource = actualSource,
             latencyMs = latencyMs,
             bytesSentToCloud = bytesSentToCloud,
@@ -263,7 +398,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             text = resultText,
             inferenceSource = actualSource,
             latencyMs = latencyMs,
-            requestedMode = mode.toString(),
+            requestedMode = requestedModeStr,
             modelName = reportedModelName,
             bytesSentToCloud = bytesSentToCloud,
             isHardwareAccelerated = isHardwareAccelerated,
@@ -312,6 +447,18 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                     bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong(),
                     isHardwareAccelerated = false,
                     groundingSources = emptyList()
+                )
+            }
+            "COACH_EXPLANATION" -> {
+                val coachNote = computeLocalCoachExplanation(prompt)
+                AiExecutionResult(
+                    text = coachNote,
+                    inferenceSource = "LOCAL_FALLBACK",
+                    latencyMs = 26L,
+                    requestedMode = "PREFER_ON_DEVICE",
+                    modelName = "Local Rule Fallback (No AICore)",
+                    bytesSentToCloud = 0L,
+                    isHardwareAccelerated = false
                 )
             }
             else -> {
@@ -600,5 +747,9 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
           ]
         }
         """.trimIndent()
+    }
+
+    private fun computeLocalCoachExplanation(prompt: String): String {
+        return "Today's adapted session is structured to protect your active joint constraints while maintaining steady, low breath strain. Prioritize smooth diaphragmatic breathing and focus on controlled muscle activation without forcing range of motion."
     }
 }

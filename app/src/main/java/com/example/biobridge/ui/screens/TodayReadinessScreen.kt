@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -29,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -66,6 +68,9 @@ import com.example.biobridge.ui.theme.MintBorder
 import com.example.biobridge.ui.theme.MintWash
 import com.example.biobridge.ui.theme.MutedStone
 import com.example.biobridge.ui.theme.PureWhite
+import com.example.biobridge.ui.theme.RoyalCobalt
+import com.example.biobridge.ui.theme.SkyBorder
+import com.example.biobridge.ui.theme.SkyWash
 import com.example.biobridge.ui.theme.SlateBody
 import com.example.biobridge.ui.theme.SoftMist
 import com.example.biobridge.ui.viewmodel.BioBridgeViewModel
@@ -80,6 +85,10 @@ fun TodayReadinessScreen(
     val checkIn by viewModel.latestCheckIn.collectAsState()
     val todayDay by viewModel.todayAdaptedDay.collectAsState()
     val isEvaluating by viewModel.isEvaluatingReadiness.collectAsState()
+    val nanoStatus by viewModel.nanoStatus.collectAsState()
+    val nanoDownloadProgress by viewModel.nanoDownloadProgress.collectAsState()
+    val coachExplanation by viewModel.coachExplanation.collectAsState()
+    val isGeneratingCoach by viewModel.isGeneratingCoachExplanation.collectAsState()
 
     var sleepHours by remember { mutableFloatStateOf(checkIn?.sleepHours ?: 7.0f) }
     var sorenessLevel by remember { mutableIntStateOf(checkIn?.sorenessLevel ?: 3) }
@@ -96,6 +105,59 @@ fun TodayReadinessScreen(
         item {
             Spacer(modifier = Modifier.height(8.dp))
             DisclaimerCard()
+        }
+
+        // Gemini Nano Model Download Banner (when downloading)
+        if (nanoStatus.startsWith("DOWNLOADING")) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MintWash, RoundedCornerShape(12.dp))
+                        .border(1.dp, MintBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ForestEmerald
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Downloading Gemini Nano… on-device AI available soon",
+                                    color = ForestEmerald,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = nanoDownloadProgress?.let { "$it%" } ?: "",
+                                color = ForestEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        nanoDownloadProgress?.let { progress ->
+                            LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = ForestEmerald,
+                                trackColor = BorderMist
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Judge Quick-Fill Chips
@@ -370,6 +432,15 @@ fun TodayReadinessScreen(
             }
         }
 
+        // Coach Explanation Card (Non-PHI · PREFER_ON_DEVICE)
+        item {
+            CoachExplanationCard(
+                explanation = coachExplanation,
+                isLoading = isGeneratingCoach,
+                onGenerate = { viewModel.generateCoachExplanation() }
+            )
+        }
+
         item {
             Spacer(modifier = Modifier.height(32.dp))
         }
@@ -622,6 +693,111 @@ fun ExerciseRowItem(exercise: ExerciseItem) {
                     text = exercise.recoveryTip,
                     color = SlateBody,
                     fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CoachExplanationCard(
+    explanation: String?,
+    isLoading: Boolean,
+    onGenerate: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PureWhite, RoundedCornerShape(16.dp))
+            .border(1.dp, BorderMist, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Coach Insight",
+                    color = CharcoalInk,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Brain 3 · PREFER_ON_DEVICE (SDK Auto-Select)",
+                    color = SlateBody,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .background(SkyWash, RoundedCornerShape(6.dp))
+                    .border(1.dp, SkyBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "PREFER_ON_DEVICE",
+                    color = RoyalCobalt,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (explanation != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SoftMist, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lightbulb,
+                    contentDescription = null,
+                    tint = DeepTeal,
+                    modifier = Modifier.size(18.dp).padding(top = 1.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = explanation,
+                    color = CharcoalInk,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+        }
+
+        Button(
+            onClick = onGenerate,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DeepTeal,
+                contentColor = PureWhite
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = PureWhite,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (explanation == null) "Ask Coach AI (PREFER_ON_DEVICE)" else "Refresh Coach Insight",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
                 )
             }
         }

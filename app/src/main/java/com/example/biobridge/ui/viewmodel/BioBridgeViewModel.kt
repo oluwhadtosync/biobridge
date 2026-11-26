@@ -43,6 +43,51 @@ class BioBridgeViewModel(
     val localInferenceCount = app.hybridRouter.localInferenceCount
     val cloudInferenceCount = app.hybridRouter.cloudInferenceCount
     val nanoStatus = app.hybridRouter.nanoStatus
+    val nanoDownloadProgress = app.hybridRouter.nanoDownloadProgress
+
+    fun retryOrDownloadNano() {
+        app.hybridRouter.startOnDeviceModelDownload()
+    }
+
+    private val _coachExplanation = MutableStateFlow<String?>(null)
+    val coachExplanation: StateFlow<String?> = _coachExplanation.asStateFlow()
+
+    private val _isGeneratingCoachExplanation = MutableStateFlow(false)
+    val isGeneratingCoachExplanation: StateFlow<Boolean> = _isGeneratingCoachExplanation.asStateFlow()
+
+    fun generateCoachExplanation() {
+        viewModelScope.launch {
+            _isGeneratingCoachExplanation.value = true
+            try {
+                val day = todayAdaptedDay.value ?: seedDefaultWorkoutDay()
+                val config = remoteConfig.value
+
+                val prompt = """
+                You are BioBridge Coach. Provide a friendly, motivating 2-sentence explanation of today's adapted workout routine.
+                Workout focus: ${day.focus}
+                Duration: ${day.adaptedDurationMinutes} minutes (intensity: ${day.intensity})
+                Movement adaptations: ${day.safetyAdaptations.joinToString("; ")}
+                Key exercises: ${day.exercises.take(3).joinToString(", ") { it.name }}
+
+                Keep your response to exactly 2 sentences. Explain why these movements are safe and how they protect recovery today. Do NOT mention any clinical diagnoses or medication names.
+                """.trimIndent()
+
+                val result = app.hybridRouter.executeInference(
+                    prompt = prompt,
+                    mode = com.google.firebase.ai.InferenceMode.PREFER_ON_DEVICE,
+                    taskType = "COACH_EXPLANATION",
+                    cloudModelName = config.cloudModelName,
+                    enableGrounding = false,
+                    isOffline = isOffline.value
+                )
+                _coachExplanation.value = result.text.trim()
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to generate coach explanation: ${e.message}")
+            } finally {
+                _isGeneratingCoachExplanation.value = false
+            }
+        }
+    }
 
     private val _activeVector = MutableStateFlow<MovementConstraintVector?>(null)
     val activeVector: StateFlow<MovementConstraintVector?> = _activeVector.asStateFlow()
@@ -77,6 +122,7 @@ class BioBridgeViewModel(
 
     init {
         viewModelScope.launch {
+            app.remoteConfigManager.forceFetchAndActivate()
             app.hybridRouter.checkOnDeviceModelReadiness()
             // Observe remote workout plan updates
             app.firestorePlanRepository.observeLatestWorkoutPlan().collect { plan ->

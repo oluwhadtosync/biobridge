@@ -7,7 +7,7 @@
     "Users start in anonymous Guest Mode for zero-friction local privacy protection.",
     "Each user can only read and write their own scrubbed constraint vectors, workout plans, and telemetry.",
     "Raw health profiles, medication lists, and clinical symptoms remain strictly stored in on-device SQLite and are never sent to Firestore.",
-    "App administrator (oluwhadtosync@gmail.com) has management oversight."
+    "App administrator has management oversight."
   ],
   "serviceAccount": false
 }

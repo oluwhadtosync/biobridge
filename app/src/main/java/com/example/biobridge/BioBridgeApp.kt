@@ -1,6 +1,7 @@
 package com.example.biobridge
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import com.example.biobridge.data.ai.CloudExercisePlannerService
 import com.example.biobridge.data.ai.HybridBioBridgeRouter
@@ -78,12 +79,16 @@ class BioBridgeApp : Application() {
         )
         queueCoordinator.startObserving()
 
-        // 3. Silent Anonymous Auth (Guest Mode) on launch
+        // 3. Silent Anonymous Auth (Guest Mode) on launch & Remote Config fetch
         appScope.launch {
             authRepository.ensureAuthenticated()
+            remoteConfigManager.forceFetchAndActivate()
             connectivityObserver.isOnlineEffective.collect { online ->
                 if (online && authRepository.currentUser.value == null) {
                     authRepository.ensureAuthenticated()
+                }
+                if (online) {
+                    remoteConfigManager.forceFetchAndActivate()
                 }
             }
         }
@@ -93,6 +98,16 @@ class BioBridgeApp : Application() {
         try {
             val appCheck = FirebaseAppCheck.getInstance()
             if (BuildConfig.DEBUG) {
+                val preconfiguredSecret = BuildConfig.FIREBASE_APPCHECK_DEBUG_SECRET
+                if (preconfiguredSecret.isNotBlank()) {
+                    val app = FirebaseApp.getInstance()
+                    val prefsName = "com.google.firebase.appcheck.debug.store.${app.persistenceKey}"
+                    val prefs = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                    if (prefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null) == null) {
+                        prefs.edit().putString("com.google.firebase.appcheck.debug.DEBUG_SECRET", preconfiguredSecret).apply()
+                        Log.d("AppCheck", "Pre-configured App Check debug secret injected.")
+                    }
+                }
                 appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )

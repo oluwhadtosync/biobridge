@@ -85,6 +85,7 @@ fun MainAppScaffold(viewModel: BioBridgeViewModel) {
     val isOffline by viewModel.isOffline.collectAsState()
     val isSimulatedOffline by viewModel.isSimulatedOffline.collectAsState()
     val nanoStatus by viewModel.nanoStatus.collectAsState()
+    val nanoDownloadProgress by viewModel.nanoDownloadProgress.collectAsState()
     val remoteConfig by viewModel.remoteConfig.collectAsState()
     val telemetryLogs by viewModel.telemetryLogs.collectAsState()
     val authLoading by viewModel.authLoading.collectAsState()
@@ -273,6 +274,8 @@ fun MainAppScaffold(viewModel: BioBridgeViewModel) {
             TelemetryHudSheet(
                 onDismiss = { showHudSheet = false },
                 nanoStatus = nanoStatus,
+                nanoDownloadProgress = nanoDownloadProgress,
+                onDownloadNano = { viewModel.retryOrDownloadNano() },
                 isOffline = isOffline,
                 isSimulatedOffline = isSimulatedOffline,
                 onToggleSimulateOffline = { viewModel.toggleSimulateOffline(it) },

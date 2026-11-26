@@ -1,0 +1,53 @@
+# BioBridge v1.0.0-preview (#BuildHybridAI Hackathon Release)
+
+### 🚀 Zero-Leak Health Constraint Firewall & Offline Adaptive Fitness Coach
+Built with **Firebase AI Logic**, **Gemini Nano 4**, and **Cloud Gemini 2.5 Flash**.
+
+---
+
+### 📦 Assets Included
+- **`app-debug.apk`**: Pre-built debug APK ready for installation on any ARM64 / x86_64 Android device (Android 8.0+ / API 26+).
+- **Target Package Name:** `com.example.biobridge.preview`
+
+---
+
+### 📲 Quick Installation via ADB
+```bash
+# Install APK directly to connected device
+adb install -r app-debug.apk
+```
+
+---
+
+### 🛡️ App Check Notes for Hackathon Judges
+- **On-Device Inference (Brain 1A, Brain 1B, Red-Flag Circuit Breaker):**
+  Functions 100% offline directly on device silicon or via local rule fallback. **Requires ZERO App Check setup and zero network connection.**
+- **Cloud Grounded Planning (Brain 2):**
+  Uses Firebase App Check (`DebugAppCheckProviderFactory`).
+  On launch, inspect logcat for the debug secret:
+  ```bash
+  adb logcat -s StorageUtil
+  # Output: D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+  ```
+  If pointing to your own Firebase project, simply register that UUID under **Firebase Console > App Check > Apps > `com.example.biobridge.preview` > Debug tokens**.
+
+---
+
+### ✨ Highlights & New Features in this Build
+1. **On-Device Model Lifecycle Management:**
+   - Active status monitoring (`DOWNLOADABLE` -> `DOWNLOADING (%)` -> `AVAILABLE`).
+   - Automatic download trigger on compatible Pixel 8/9 and Galaxy S24 hardware.
+   - Real-time download progress bar in Today screen banner and Telemetry HUD.
+   - "Retry / Download Gemini Nano" button in the Telemetry HUD.
+2. **Flexible Hybrid Orchestration (`PREFER_ON_DEVICE`):**
+   - New **Coach Insight** feature uses `InferenceMode.PREFER_ON_DEVICE` to dynamically balance on-device vs cloud execution for non-PHI routines.
+3. **100% Honest Telemetry:**
+   - Telemetry HUD accurately records `ON_DEVICE`, `IN_CLOUD`, `LOCAL_FALLBACK`, and `CLOUD_FAILED_TEMPLATE`.
+   - Never attaches fabricated AHA/CDC citations when offline or when cloud calls fail.
+   - Shows exact latency (ms) and egress byte count (0B for all PHI tasks).
+4. **4-Day Adaptive Routine Harmonization:**
+   - Unified 4-day training schedule aligned with Remote Config defaults.
+5. **Universal Build Support:**
+   - Clean, standard Gradle 8.14.3 wrapper.
+   - No machine-specific paths or hardcoded developer secrets.
+   - Proguard keep rules included for release verification.

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -9,8 +11,12 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val secretsFile = file("/root/.secrets/GEMINI_API_KEY")
-val geminiKey = if (secretsFile.exists()) secretsFile.readText().trim() else "DEMO_KEY"
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties()
+if (localPropsFile.exists()) {
+    localProps.load(localPropsFile.inputStream())
+}
+val appCheckDebugSecret = localProps.getProperty("FIREBASE_APPCHECK_DEBUG_SECRET") ?: ""
 
 android {
     namespace = "com.example.biobridge"
@@ -24,7 +30,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         manifestPlaceholders["appLabel"] = "BioBridge"
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        buildConfigField("String", "FIREBASE_APPCHECK_DEBUG_SECRET", "\"$appCheckDebugSecret\"")
     }
 
     buildTypes {

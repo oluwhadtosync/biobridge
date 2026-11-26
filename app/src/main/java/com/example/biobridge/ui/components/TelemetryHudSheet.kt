@@ -1,5 +1,6 @@
 package com.example.biobridge.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,11 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -69,6 +74,8 @@ import java.util.Locale
 fun TelemetryHudSheet(
     onDismiss: () -> Unit,
     nanoStatus: String,
+    nanoDownloadProgress: Int? = null,
+    onDownloadNano: () -> Unit = {},
     isOffline: Boolean,
     isSimulatedOffline: Boolean,
     onToggleSimulateOffline: (Boolean) -> Unit,
@@ -155,8 +162,67 @@ fun TelemetryHudSheet(
                     HudRow(
                         label = "On-Device AICore (Nano 4)",
                         value = nanoStatus,
-                        valueColor = if (nanoStatus == "AVAILABLE") ForestEmerald else ClinicalCrimson
+                        valueColor = when {
+                            nanoStatus == "AVAILABLE" -> ForestEmerald
+                            nanoStatus.startsWith("DOWNLOADING") -> ForestEmerald
+                            nanoStatus == "DOWNLOADABLE" -> BurntAmber
+                            else -> ClinicalCrimson
+                        }
                     )
+
+                    // Download Progress Row (when downloading)
+                    if (nanoStatus.startsWith("DOWNLOADING") || nanoDownloadProgress != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Downloading Gemini Nano…",
+                                    color = ForestEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${nanoDownloadProgress ?: 0}%",
+                                    color = ForestEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (nanoDownloadProgress ?: 0) / 100f },
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = ForestEmerald,
+                                trackColor = SoftMist
+                            )
+                        }
+                    }
+
+                    // Retry / Download Gemini Nano Button
+                    OutlinedButton(
+                        onClick = onDownloadNano,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, DeepTeal),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = DeepTeal
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (nanoStatus.startsWith("DOWNLOADING")) "Downloading Model…" else "Retry / Download Gemini Nano",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
 
                     HudRow(
                         label = "Firebase App Check",

@@ -8,6 +8,14 @@ BioBridge is a privacy-first movement adaptation engine built for individuals ma
 
 ---
 
+## ⚕️ Medical Disclaimer
+
+> [!WARNING]
+> **BioBridge is an adaptive fitness and movement firewall demonstration, NOT a certified medical device or diagnostic service.**
+> Movement Constraint Vectors and safety bounds are derived algorithmically to minimize joint and respiratory strain; they do not replace clinical advice. Always consult a licensed healthcare professional before beginning any exercise routine. In an emergency, dial local emergency services immediately.
+
+---
+
 ## 🏗️ Hybrid AI Architecture
 
 BioBridge implements a non-obvious, decoupled dual-brain architecture where raw Protected Health Information (PHI) is physically restricted to on-device RAM and local SQLite, while an anonymized mathematical **Movement Constraint Vector** guides grounded cloud exercise planning.
@@ -25,7 +33,9 @@ flowchart TD
         
         MorningCheckIn["Morning Check-In\n(Sleep, Soreness, Energy, Flare)"]
         Brain1B["Brain 1B: Morning Readiness Gatekeeper\n(ONLY_ON_DEVICE · Gemini Nano 4)"]
-        ReadinessScore["Readiness Score (0-100)\n& In-Memory Dynamic Workout Scaling"]
+        ReadinessScore["Readiness Score (0-100)\n& Dynamic Workout Scaling"]
+
+        Brain3["Brain 3: Coach Explanation\n(PREFER_ON_DEVICE · Dynamic Selection)"]
     end
 
     subgraph CloudBoundary ["☁️ CLOUD BACKEND (Firebase & Google AI)"]
@@ -49,34 +59,45 @@ flowchart TD
     CloudPlanner <--> GoogleSearchTool
     CloudPlanner --> FirestoreDB
     FirestoreDB -- "Offline Persistent Cache" --> ReadinessScore
+
+    ScrubbedVector --> Brain3
+    Brain3 -. "Auto-Selects Local Nano or Cloud" .-> CloudPlanner
 ```
 
 ---
 
-## 🧠 Brain Breakdown
+## 🧠 Brain Breakdown & Non-Obvious Hybrid Rationale
 
 | Brain Component | Inference Target | Model | Responsibility |
 |---|---|---|---|
 | **Brain 1A: PHI Privacy Firewall** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Scans raw health notes, strips all drug names & diagnoses, derives joint load constraints, and executes clinical red-flag circuit breaker. |
 | **Brain 1B: Morning Readiness Gatekeeper** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Evaluates daily sleep, soreness, and energy offline; dynamically scales down workout duration & swaps compound lifts for joint mobility. |
 | **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 2.5 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 4-day adaptive routine citing AHA, CDC, and APTA guidelines. |
+| **Brain 3: Adaptive Coach Explanation** | `PREFER_ON_DEVICE` | Gemini Nano 4 or Gemini 2.5 Flash (SDK Selected) | Synthesizes a friendly 2-sentence explanation of today's routine using only sanitized movement names and duration. |
+
+### Why Pinned Modes Differ Across Tasks
+- **Why Brain 1A & 1B are `ONLY_ON_DEVICE`:** Raw medical data (medication names, acute flare symptoms, clinical histories) carries strict regulatory (HIPAA/GDPR) and personal privacy constraints. Sending raw medical context to a cloud LLM creates irreversible data liability. BioBridge guarantees **0 bytes egress** for all PHI processing.
+- **Why Brain 2 is `ONLY_IN_CLOUD`:** Formulating exercise regimens requires deep knowledge retrieval and real-time medical guideline validation (`Tool.googleSearch()`). An on-device 4B model cannot verify the latest CDC/AHA clinical citations.
+- **Why Brain 3 is `PREFER_ON_DEVICE`:** The coach explanation uses *only* non-PHI sanitized movement names. It is completely safe for cloud egress, but benefits from low latency and zero network cost when Gemini Nano is ready. `InferenceMode.PREFER_ON_DEVICE` allows Firebase AI Logic to dynamically pick on-device hardware when cool and charged, or seamlessly route to Cloud Gemini without violating privacy.
 
 ---
 
-## 🎨 Design System: "Clinical Daylight" (WCAG AA >= 4.5:1)
+## 📱 Supported Devices & Enabling Gemini Nano
 
-BioBridge features a crisp, daylight-readable clinical light theme engineered for clinical legibility and zero visual fatigue:
-- **Canvas Background:** `AlabasterBg` (`#F6F7F5`) with light status and navigation bars.
-- **Card / Sheet Surface:** `PureWhite` (`#FFFFFF`) with subtle 1dp `BorderMist` (`#E1E6E3`) hairline borders and 16dp rounded corners.
-- **Elevated Inputs & Chips:** `SoftMist` (`#EDF1EE`).
-- **Primary Text:** `CharcoalInk` (`#141B18`) (primary, high-contrast) and `SlateBody` (`#47554F`) (secondary).
-- **Primary Action Buttons:** `DeepTeal` (`#0F766E`) with crisp, bold `PureWhite` (`#FFFFFF`) text.
-- **Semantic Badges (Dark text on soft pastel wash):**
-  - **On-Device (`Nano 4`):** `ForestEmerald` (`#047857`) on `MintWash` (`#E6F6EF`).
-  - **In-Cloud (`Gemini`):** `RoyalCobalt` (`#1D4ED8`) on `SkyWash` (`#EBF2FE`).
-  - **Warning / Scaled Down:** `BurntAmber` (`#B45309`) on `AmberWash` (`#FEF3C7`).
-  - **Clinical Red-Flag Stop:** `ClinicalCrimson` (`#B91C1C`) on `RoseWash` (`#FEF2F2`) with `#FECACA` border.
-- **Crisp Vector Icons:** 100% Material 3 Outlined vector icons (`Icons.Outlined.*`) replace raw emoji characters for clean, professional clinical typography.
+On-device inference runs directly on device silicon via **Android AICore**.
+
+### Compatible Devices
+- **Google Pixel:** Pixel 8, Pixel 8 Pro, Pixel 8a, Pixel 9, Pixel 9 Pro, Pixel 9 Pro XL, Pixel 9 Pro Fold.
+- **Samsung Galaxy:** Galaxy S24, S24+, S24 Ultra, Galaxy Z Fold6, Galaxy Z Flip6.
+
+### How to Enable AICore Developer Options
+1. Open **Settings** > **About phone** and tap **Build number** 7 times to enable Developer Options.
+2. Navigate to **Settings** > **System** > **Developer options**.
+3. Under **AICore Settings** (or **On-Device GenAI Features**):
+   - Toggle **Enable AICore Persistent Mode** to ON (prevents OS from killing the model during testing).
+   - Ensure **Automatic Model Updates** is enabled.
+4. Launch BioBridge: if the model status is `DOWNLOADABLE`, BioBridge automatically starts the background download via `firebase-ai-ondevice`.
+5. You can monitor progress or tap **"Retry / Download Gemini Nano"** in the **Hybrid AI Telemetry HUD** (`⚡ X | ☁️ Y`).
 
 ---
 
@@ -85,35 +106,56 @@ BioBridge features a crisp, daylight-readable clinical light theme engineered fo
 Hackathon integrity is paramount. In execution environments without native Google Play services AICore (such as ARM64 Linux PRoot, standard emulators, or devices without Gemini Nano system binaries):
 1. **Never Falsify Inference:** BioBridge never deceptively reports `Gemini Nano 4 (AICore)` when running a fallback.
 2. **Clear Source Differentiation:**
-   - **`ON_DEVICE`**: Active when `GenerativeModel.OnDeviceExtension` confirms AICore readiness. Model: `Gemini Nano 4 (AICore)`.
+   - **`ON_DEVICE`**: Active when `GenerativeModel.onDeviceExtension` confirms AICore readiness. Model: `Gemini Nano 4 (AICore)`.
    - **`LOCAL_FALLBACK`**: Active when AICore is unavailable. Model: `Local Rule Fallback (No AICore)`. Transparently logged in the Telemetry HUD with exact latency in milliseconds.
    - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 2.5 Flash`.
    - **`CLOUD_FAILED_TEMPLATE`**: Active if cloud call fails or Gemini endpoint is unavailable. Model: `Offline Template (Cloud call failed)`. Egress bytes attempted are recorded honestly, cloud inference count is NOT incremented, and no fabricated citations are ever attached. Plan is flagged with `isTemplateFallback = true`.
-3. **Telemetry HUD:** Judges can tap `⚡ X | ☁️ Y` at any time to inspect live AICore status, App Check attestation, Remote Config parameters, and the rolling inference stream.
+3. **Telemetry HUD:** Judges can tap `⚡ X | ☁️ Y` at any time to inspect live AICore status, download progress, App Check attestation, Remote Config parameters, and the rolling inference stream.
 
 ---
 
-## ⚙️ Firebase Remote Config Policy Keys
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `readiness_scale_down_threshold` | Long | `60` | Score below which Brain 1B auto-scales workouts down for recovery. |
-| `cloud_model_name` | String | `"gemini-2.5-flash"` | Cloud model endpoint for grounded exercise planning. |
-| `enable_search_grounding` | Boolean | `true` | Enables `Tool.googleSearch()` citations in cloud plans. |
-| `allow_nano_cloud_fallback` | Boolean | `false` | When false, on-device operations never leak to cloud if offline. |
-| `default_weekly_days` | Long | `4` | Standard weekly training frequency. |
-
----
-
-## 🛡️ Firebase App Check Configuration
+## 🛡️ Firebase App Check & Quick Judge Setup
 
 BioBridge enforces App Check attestation in `BioBridgeApp.onCreate()`:
-- **Debug Builds:** `DebugAppCheckProviderFactory` is installed. When launched, look for the debug token in logcat:
-  ```
-  D/AppCheck: DebugAppCheckProviderFactory installed for Hackathon testing.
-  D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
-  ```
+- **Debug Builds:** `DebugAppCheckProviderFactory` is installed.
 - **Release Builds:** `PlayIntegrityAppCheckProviderFactory` validates device integrity.
+
+### Installing Pre-Built APK (GitHub Release)
+1. Download `app-debug.apk` from the GitHub Release assets.
+2. Install via ADB: `adb install -r app-debug.apk`
+3. **App Check in Debug APK:**
+   - **On-Device tasks (Brain 1A, Brain 1B, Circuit Breaker):** Require **NO App Check** and function 100% offline with zero setup.
+   - **Cloud Gemini tasks (Brain 2):** When the app first runs, search logcat for the debug secret:
+     ```bash
+     adb logcat -s StorageUtil
+     # D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+     ```
+   - If connecting to your own Firebase project, paste that UUID in **Firebase Console** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens** > **Add debug token**.
+
+### Building From Source (Judge Setup)
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/example/biobridge.git
+   cd biobridge
+   ```
+2. **Configure Firebase:**
+   - Create a Firebase project at [console.firebase.google.com](https://console.firebase.google.com/).
+   - Add an Android App with package name: `com.example.biobridge.preview` (matches debug build suffix).
+   - Download `google-services.json` and place it in the `app/` folder (or use `app/google-services.json.example` for mock builds).
+   - In Firebase Console, enable:
+     - **Firebase AI Logic:** Enable the Gemini Developer API.
+     - **Authentication:** Enable Anonymous (Guest Mode), Email/Password, and Google.
+     - **Cloud Firestore:** Create database in test/production mode with `firestore.rules`.
+     - **Remote Config:** Activate standard defaults (`app/src/main/res/xml/remote_config_defaults.xml`).
+3. *(Optional)* Set a fixed App Check token in `local.properties`:
+   ```properties
+   FIREBASE_APPCHECK_DEBUG_SECRET=YOUR_DEBUG_TOKEN_UUID
+   ```
+4. **Build & Test:**
+   ```bash
+   ./gradlew testDebugUnitTest
+   ./gradlew assembleDebug
+   ```
 
 ---
 
@@ -138,30 +180,29 @@ Judges can verify all hybrid capabilities in minutes using the pre-configured qu
    - High-load movements are automatically swapped for gentle isometric holds and diaphragmatic breathing.
    - Note that **zero network bytes** were transmitted for this computation.
 
-### 3. Test Clinical Red-Flag Circuit Breaker
+### 3. Test Brain 3 (Non-PHI Coach Insight · PREFER_ON_DEVICE)
+1. On the Today tab, scroll to the **Coach Insight** card.
+2. Tap **Ask Coach AI (PREFER_ON_DEVICE)**.
+3. Tap the telemetry pill (`⚡ X | ☁️ Y`) to inspect the Telemetry HUD:
+   - Notice `taskType: COACH_EXPLANATION` with `requestedMode: PREFER_ON_DEVICE`.
+   - Inspect the actual source chosen dynamically by the SDK (`ON_DEVICE` on Nano devices or `IN_CLOUD`).
+
+### 4. Test Clinical Red-Flag Circuit Breaker
 1. On the Today tab, tap **🧪 Acute Red-Flag Stop** (or enter: *"Sudden acute chest pressure radiating to left arm, severe shortness of breath at rest, feeling dizzy"*).
 2. Brain 1A detects emergency symptoms locally.
 3. The app presents the calm **"Rest & Consult a Clinician"** safety card.
 4. Cloud workout generation is strictly blocked (0B sent to cloud).
 
-### 4. Test Offline Continuity & Airplane Mode Simulation
+### 5. Test Offline Continuity & Airplane Mode Simulation
 1. Tap the top-right telemetry pill (`⚡ X | ☁️ Y`) to open the **Hybrid AI Telemetry HUD**.
 2. Toggle **Simulate Airplane Mode** ON.
 3. Run a Health Vault scrub: the scrubbed vector is safely queued in local SQLite (`pending_plan_queue`).
 4. Toggle Airplane Mode OFF: the queue coordinator immediately processes the pending request and syncs to Firestore.
 
-### 5. Test Auth Upgrade & Account Linking
-1. Tap the **Guest** profile pill in the top bar.
-2. Sign in with Google or Email: the app links the anonymous guest session via `linkWithCredential()`, preserving all local constraint vectors.
-
 ---
 
-## 🔨 Build & Test Commands
+## ⚠️ Known Limitations
 
-```bash
-# Run comprehensive unit tests
-./gradlew testDebugUnitTest
-
-# Assemble debug APK
-./gradlew assembleDebug
-```
+1. **Gemini Nano Device Availability:** On-device hardware acceleration requires Android AICore support on compatible Pixel 8/9 or Galaxy S24 devices. On devices without AICore, the app automatically and transparently engages `LOCAL_FALLBACK` (deterministic safety rules) without ever falsifying inference source.
+2. **Offline Template Fallback:** When the device is offline or the Gemini Cloud endpoint is unreachable, Brain 2 renders a structured offline template labeled `CLOUD_FAILED_TEMPLATE` and clearly denotes that no real-time grounding citations were returned.
+3. **Safety Engine Scope:** The regex/local rule red-flag circuit breaker is an engineering guardrail designed to block non-viable fitness planning; it is not a medical diagnostic engine.
