@@ -1,5 +1,7 @@
 # BioBridge: Zero-Leak Health Constraint Firewall & Offline Adaptive Fitness Coach
 
+[![BioBridge Android CI](https://github.com/example/biobridge/actions/workflows/build.yml/badge.svg?branch=android-app-biobridge)](https://github.com/example/biobridge/actions/workflows/build.yml)
+
 > **#BuildHybridAI 2026 Hackathon Project**  
 > Native Android (Kotlin + Jetpack Compose + Material 3)  
 > Powered by **Firebase AI Logic**, **Gemini Nano 4**, **Cloud Gemini 2.5 Flash**, **Firebase App Check**, and **Cloud Firestore**.
@@ -123,16 +125,12 @@ BioBridge enforces App Check attestation in `BioBridgeApp.onCreate()`:
 ### Installing Pre-Built APK (GitHub Release)
 1. Download `app-debug.apk` from the GitHub Release assets.
 2. Install via ADB: `adb install -r app-debug.apk`
-3. **App Check in Debug APK:**
-   - **On-Device tasks (Brain 1A, Brain 1B, Circuit Breaker):** Require **NO App Check** and function 100% offline with zero setup.
-   - **Cloud Gemini tasks (Brain 2):** When the app first runs, search logcat for the debug secret:
-     ```bash
-     adb logcat -s StorageUtil
-     # D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
-     ```
-   - If connecting to your own Firebase project, paste that UUID in **Firebase Console** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens** > **Add debug token**.
+3. **Zero-Setup Cloud & On-Device Verification:**
+   - **Zero Setup Required:** The pre-built release APK is compiled with a pre-configured `FIREBASE_APPCHECK_DEBUG_SECRET` (injected via `local.properties`) that is **already registered in the author's Firebase console**. Both on-device features and cloud Gemini planning work out of the box with zero configuration!
+   - **On-Device tasks (Brain 1A, Brain 1B, Circuit Breaker):** Run 100% locally on device silicon (or rule-based fallback if no AICore) and require no network or App Check tokens.
+   - **Cloud Gemini tasks (Brain 2 & Coach Insight):** Attest automatically to Firebase App Check using the pre-registered debug secret.
 
-### Building From Source (Judge Setup)
+### Building From Source (With Your Own Firebase Project)
 1. **Clone the repository:**
    ```bash
    git clone https://github.com/example/biobridge.git
@@ -151,6 +149,12 @@ BioBridge enforces App Check attestation in `BioBridgeApp.onCreate()`:
    ```properties
    FIREBASE_APPCHECK_DEBUG_SECRET=YOUR_DEBUG_TOKEN_UUID
    ```
+   If connecting to your own Firebase project, search logcat for the debug secret generated on device:
+   ```bash
+   adb logcat -s StorageUtil
+   # D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+   ```
+   and paste that UUID in **Firebase Console** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens** > **Add debug token**.
 4. **Build & Test:**
    ```bash
    ./gradlew testDebugUnitTest
@@ -206,3 +210,4 @@ Judges can verify all hybrid capabilities in minutes using the pre-configured qu
 1. **Gemini Nano Device Availability:** On-device hardware acceleration requires Android AICore support on compatible Pixel 8/9 or Galaxy S24 devices. On devices without AICore, the app automatically and transparently engages `LOCAL_FALLBACK` (deterministic safety rules) without ever falsifying inference source.
 2. **Offline Template Fallback:** When the device is offline or the Gemini Cloud endpoint is unreachable, Brain 2 renders a structured offline template labeled `CLOUD_FAILED_TEMPLATE` and clearly denotes that no real-time grounding citations were returned.
 3. **Safety Engine Scope:** The regex/local rule red-flag circuit breaker is an engineering guardrail designed to block non-viable fitness planning; it is not a medical diagnostic engine.
+4. **Evaluation App Check Secret Lifecycle:** The pre-configured App Check debug secret packaged into the hackathon preview APK will be revoked after the judging window closes.

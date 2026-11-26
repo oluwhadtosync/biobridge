@@ -99,6 +99,7 @@ class BioBridgeApp : Application() {
             val appCheck = FirebaseAppCheck.getInstance()
             if (BuildConfig.DEBUG) {
                 val preconfiguredSecret = BuildConfig.FIREBASE_APPCHECK_DEBUG_SECRET
+                Log.d("AppCheck", "Preconfigured App Check debug secret used: ${preconfiguredSecret.isNotBlank()}")
                 if (preconfiguredSecret.isNotBlank()) {
                     val app = FirebaseApp.getInstance()
                     val prefsName = "com.google.firebase.appcheck.debug.store.${app.persistenceKey}"

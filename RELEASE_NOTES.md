@@ -20,16 +20,12 @@ adb install -r app-debug.apk
 ---
 
 ### 🛡️ App Check Notes for Hackathon Judges
+- **Zero-Setup Cloud & On-Device Verification:**
+  The pre-built release APK is built with a `FIREBASE_APPCHECK_DEBUG_SECRET` (from `local.properties`) that is **already registered in the author's Firebase console**, so cloud features work out of the box with zero setup.
 - **On-Device Inference (Brain 1A, Brain 1B, Red-Flag Circuit Breaker):**
   Functions 100% offline directly on device silicon or via local rule fallback. **Requires ZERO App Check setup and zero network connection.**
-- **Cloud Grounded Planning (Brain 2):**
-  Uses Firebase App Check (`DebugAppCheckProviderFactory`).
-  On launch, inspect logcat for the debug secret:
-  ```bash
-  adb logcat -s StorageUtil
-  # Output: D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
-  ```
-  If pointing to your own Firebase project, simply register that UUID under **Firebase Console > App Check > Apps > `com.example.biobridge.preview` > Debug tokens**.
+- **Building From Source (Your Own Firebase Project):**
+  If compiling from source with your own Firebase project, inspect logcat for the debug secret generated on device (`adb logcat -s StorageUtil`) and add that UUID under **Firebase Console > App Check > Apps > `com.example.biobridge.preview` > Debug tokens**.
 
 ---
 

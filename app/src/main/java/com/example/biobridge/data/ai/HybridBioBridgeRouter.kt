@@ -60,7 +60,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
     val nanoDownloadProgress: StateFlow<Int?> = _nanoDownloadProgress.asStateFlow()
 
     private val routerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var downloadJob: Job? = null
+    internal var downloadJob: Job? = null
 
     suspend fun checkOnDeviceModelReadiness(): String = withContext(Dispatchers.IO) {
         try {
@@ -99,8 +99,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         }
     }
 
-    fun startOnDeviceModelDownload() {
-        if (downloadJob?.isActive == true) return
+    fun startOnDeviceModelDownload(): Job? {
+        if (downloadJob?.isActive == true) return downloadJob
         downloadJob = routerScope.launch {
             try {
                 Log.d(tag, "Initiating Gemini Nano download via firebase-ai-ondevice...")
@@ -153,6 +153,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 _nanoStatus.value = "DOWNLOADABLE"
             }
         }
+        return downloadJob
     }
 
     suspend fun executeInference(
@@ -249,51 +250,67 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             }
         } else if (mode == InferenceMode.PREFER_ON_DEVICE) {
             // Hybrid Non-PHI Feature: SDK dynamically determines on-device vs cloud execution
-            checkOnDeviceModelReadiness()
-            try {
-                val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-                val onDeviceConfig = OnDeviceConfig(
-                    mode = InferenceMode.PREFER_ON_DEVICE,
-                    maxOutputTokens = maxTokens
-                )
-                val generativeModel = firebaseAi.generativeModel(
-                    modelName = cloudModelName,
-                    generationConfig = generationConfig {
-                        responseMimeType = "text/plain"
-                    },
-                    onDeviceConfig = onDeviceConfig
-                )
-                val response = generativeModel.generateContent(prompt)
-                val output = response.text
-                if (!output.isNullOrBlank()) {
-                    resultText = output
-                    val sourceEnum = response.inferenceSource
-                    actualSource = when (sourceEnum) {
-                        InferenceSource.ON_DEVICE -> "ON_DEVICE"
-                        InferenceSource.IN_CLOUD -> "IN_CLOUD"
-                        else -> if (_isNanoReady.value) "ON_DEVICE" else "IN_CLOUD"
-                    }
-                    if (actualSource == "ON_DEVICE") {
-                        reportedModelName = "Gemini Nano 4 (AICore)"
-                        isHardwareAccelerated = true
-                        bytesSentToCloud = 0L
-                    } else {
-                        reportedModelName = cloudModelName
-                        isHardwareAccelerated = false
-                        bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
-                    }
-                } else {
-                    throw IllegalStateException("Empty response from PREFER_ON_DEVICE model")
-                }
-            } catch (e: Exception) {
-                val errorMsg = e.message ?: e.javaClass.simpleName
-                Log.w(tag, "PREFER_ON_DEVICE fallback note ($errorMsg). Using local rule coach.")
+            val freshStatus = checkOnDeviceModelReadiness()
+            val isNanoAvailable = (freshStatus == "AVAILABLE")
+
+            if (isOffline && !isNanoAvailable) {
+                // If isOffline is true and Nano is not AVAILABLE, skip SDK call and go straight to LOCAL_FALLBACK with 0 bytes
                 val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
                 resultText = fallback.text
                 actualSource = "LOCAL_FALLBACK"
                 reportedModelName = "Local Rule Fallback (No AICore)"
                 bytesSentToCloud = 0L
-                cloudExceptionMessage = errorMsg
+            } else {
+                val effectiveMode = if (isOffline && isNanoAvailable) InferenceMode.ONLY_ON_DEVICE else InferenceMode.PREFER_ON_DEVICE
+                var attemptedCloud = false
+                try {
+                    val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                    val onDeviceConfig = OnDeviceConfig(
+                        mode = effectiveMode,
+                        maxOutputTokens = maxTokens
+                    )
+                    val generativeModel = firebaseAi.generativeModel(
+                        modelName = cloudModelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "text/plain"
+                        },
+                        onDeviceConfig = onDeviceConfig
+                    )
+                    if (effectiveMode == InferenceMode.PREFER_ON_DEVICE && !isNanoAvailable) {
+                        attemptedCloud = true
+                    }
+                    val response = generativeModel.generateContent(prompt)
+                    val output = response.text
+                    if (!output.isNullOrBlank()) {
+                        resultText = output
+                        val sourceEnum = response.inferenceSource
+                        actualSource = when (sourceEnum) {
+                            InferenceSource.ON_DEVICE -> "ON_DEVICE"
+                            InferenceSource.IN_CLOUD -> "IN_CLOUD"
+                            else -> if (_isNanoReady.value || isNanoAvailable) "ON_DEVICE" else "IN_CLOUD"
+                        }
+                        if (actualSource == "ON_DEVICE") {
+                            reportedModelName = "Gemini Nano 4 (AICore)"
+                            isHardwareAccelerated = true
+                            bytesSentToCloud = 0L
+                        } else {
+                            reportedModelName = cloudModelName
+                            isHardwareAccelerated = false
+                            bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
+                        }
+                    } else {
+                        throw IllegalStateException("Empty response from PREFER_ON_DEVICE model")
+                    }
+                } catch (e: Exception) {
+                    val errorMsg = e.message ?: e.javaClass.simpleName
+                    Log.w(tag, "PREFER_ON_DEVICE fallback note ($errorMsg). Using local rule coach.")
+                    val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                    resultText = fallback.text
+                    actualSource = "LOCAL_FALLBACK"
+                    reportedModelName = "Local Rule Fallback (No AICore)"
+                    bytesSentToCloud = if (attemptedCloud) prompt.toByteArray(Charsets.UTF_8).size.toLong() else 0L
+                    cloudExceptionMessage = errorMsg
+                }
             }
         } else {
             // mode == ONLY_IN_CLOUD
@@ -350,9 +367,12 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
 
         val latencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(14L)
 
-        if (actualSource == "ON_DEVICE" || actualSource == "LOCAL_FALLBACK") {
+        if (actualSource == "ON_DEVICE") {
             _localInferenceCount.value += 1
             bytesSentToCloud = 0L
+        } else if (actualSource == "LOCAL_FALLBACK") {
+            _localInferenceCount.value += 1
+            // Retain bytesSentToCloud if recorded as attempted cloud egress
         } else if (actualSource == "CLOUD_FAILED_TEMPLATE") {
             // Do NOT increment cloudInferenceCount for failed cloud template!
             // bytesSentToCloud records the bytes actually attempted

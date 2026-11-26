@@ -2,9 +2,10 @@ name: BioBridge Android CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ android-app-biobridge ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ android-app-biobridge ]
+  workflow_dispatch:
 
 jobs:
   build:
