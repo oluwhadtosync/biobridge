@@ -59,7 +59,7 @@ flowchart TD
 |---|---|---|---|
 | **Brain 1A: PHI Privacy Firewall** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Scans raw health notes, strips all drug names & diagnoses, derives joint load constraints, and executes clinical red-flag circuit breaker. |
 | **Brain 1B: Morning Readiness Gatekeeper** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Evaluates daily sleep, soreness, and energy offline; dynamically scales down workout duration & swaps compound lifts for joint mobility. |
-| **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 2.5 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 7-day adaptive routine citing AHA, CDC, and APTA guidelines. |
+| **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 2.5 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 4-day adaptive routine citing AHA, CDC, and APTA guidelines. |
 
 ---
 
@@ -88,6 +88,7 @@ Hackathon integrity is paramount. In execution environments without native Googl
    - **`ON_DEVICE`**: Active when `GenerativeModel.OnDeviceExtension` confirms AICore readiness. Model: `Gemini Nano 4 (AICore)`.
    - **`LOCAL_FALLBACK`**: Active when AICore is unavailable. Model: `Local Rule Fallback (No AICore)`. Transparently logged in the Telemetry HUD with exact latency in milliseconds.
    - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 2.5 Flash`.
+   - **`CLOUD_FAILED_TEMPLATE`**: Active if cloud call fails or Gemini endpoint is unavailable. Model: `Offline Template (Cloud call failed)`. Egress bytes attempted are recorded honestly, cloud inference count is NOT incremented, and no fabricated citations are ever attached. Plan is flagged with `isTemplateFallback = true`.
 3. **Telemetry HUD:** Judges can tap `⚡ X | ☁️ Y` at any time to inspect live AICore status, App Check attestation, Remote Config parameters, and the rolling inference stream.
 
 ---
@@ -126,7 +127,7 @@ Judges can verify all hybrid capabilities in minutes using the pre-configured qu
 3. Observe the **PHI Firewall Proof Card**:
    - **Left:** Raw input with medications (`lisinopril 20mg`, `asthma`, `left knee click`) marked `NEVER LEAVES RAM · 0B Sent`.
    - **Right:** Anonymized JSON output (`avoidJointLoad: ["deep_knee_flexion"]`, `cardioMode: "steady_state_low_breath_strain"`).
-4. Tap the **Weekly Plan** tab to view the grounded 7-day plan with clickable AHA and CDC source chips.
+4. Tap the **Weekly Plan** tab to view the grounded 4-day plan with clickable AHA and CDC source chips.
 
 ### 2. Test Brain 1B (Low Sleep Flare & Dynamic Workout Scaling)
 1. On the Today tab, tap **🧪 Low Sleep Flare**.

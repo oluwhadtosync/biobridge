@@ -41,5 +41,6 @@ data class WorkoutPlan(
     val cloudModelUsed: String = "gemini-2.5-flash",
     val latencyMs: Long = 0L,
     val isOfflineCached: Boolean = false,
+    val isTemplateFallback: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )

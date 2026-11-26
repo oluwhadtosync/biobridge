@@ -37,7 +37,8 @@ enum class BadgeType {
     IN_CLOUD_GEMINI,
     LOCAL_RULE_FALLBACK,
     WARNING_SCALED_DOWN,
-    RED_FLAG_SAFETY_STOP
+    RED_FLAG_SAFETY_STOP,
+    CLOUD_FAILED_TEMPLATE
 }
 
 @Composable
@@ -76,6 +77,12 @@ fun HybridAiBadge(
             ClinicalCrimson,
             RoseBorder,
             "BLOCKED · 0B SENT"
+        )
+        BadgeType.CLOUD_FAILED_TEMPLATE -> BadgeStyle(
+            AmberWash,
+            BurntAmber,
+            AmberBorder,
+            "CLOUD_FAILED_TEMPLATE"
         )
     }
 

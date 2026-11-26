@@ -77,7 +77,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
         Return STRICT JSON format:
         {
           "weekTitle": "Adaptive Joint-Preserving Metabolic & Mobility Plan",
-          "summary": "7-day adaptive plan tailored to constraint vector.",
+          "summary": "4-day adaptive plan tailored to constraint vector.",
           "days": [
             {
               "dayNumber": 1,
@@ -148,11 +148,9 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
 
             val finalDays = if (parsedDays.isNotEmpty()) parsedDays else createFallbackDays(vector)
 
-            val sources = if (result.groundingSources.isNotEmpty()) {
-                result.groundingSources
-            } else {
-                defaultGroundingSources()
-            }
+            val isFallback = result.inferenceSource == "CLOUD_FAILED_TEMPLATE" || parsedDays.isEmpty()
+            // Never attach fabricated grounding sources. Only show sources from real groundingMetadata.
+            val sources = result.groundingSources
 
             WorkoutPlan(
                 id = UUID.randomUUID().toString(),
@@ -163,6 +161,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 cloudModelUsed = result.modelName,
                 latencyMs = result.latencyMs,
                 isOfflineCached = false,
+                isTemplateFallback = isFallback,
                 createdAt = System.currentTimeMillis()
             )
         } catch (e: Exception) {
@@ -170,34 +169,17 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
             WorkoutPlan(
                 id = UUID.randomUUID().toString(),
                 weekTitle = "Adaptive Joint-Preserving Metabolic & Mobility Plan",
-                summary = "7-day customized adaptive schedule conforming to Movement Constraint Vector (low breath strain, zero deep knee flexion, protected orthostatic pacing). Grounded in AHA & CDC clinical exercise recommendations.",
+                summary = "4-day customized adaptive schedule conforming to Movement Constraint Vector (low breath strain, zero deep knee flexion, protected orthostatic pacing).",
                 days = createFallbackDays(vector),
-                groundingSources = defaultGroundingSources(),
+                groundingSources = emptyList(),
                 cloudModelUsed = result.modelName,
                 latencyMs = result.latencyMs,
                 isOfflineCached = false,
+                isTemplateFallback = true,
                 createdAt = System.currentTimeMillis()
             )
         }
     }
-
-    private fun defaultGroundingSources(): List<GroundingSource> = listOf(
-        GroundingSource(
-            title = "American Heart Association Physical Activity Guidelines",
-            uri = "https://www.heart.org/en/healthy-living/fitness/fitness-basics/aha-recs-for-physical-activity-in-adults",
-            domain = "heart.org"
-        ),
-        GroundingSource(
-            title = "CDC Physical Activity Guidelines for Adults with Chronic Conditions",
-            uri = "https://www.cdc.gov/physicalactivity/basics/adults/index.htm",
-            domain = "cdc.gov"
-        ),
-        GroundingSource(
-            title = "American Physical Therapy Association Joint Mobility Standards",
-            uri = "https://www.choosept.com/health-tips/patellofemoral-pain-syndrome-knee-exercises",
-            domain = "choosept.com"
-        )
-    )
 
     private fun createFallbackDays(vector: MovementConstraintVector): List<WorkoutDay> = listOf(
         WorkoutDay(

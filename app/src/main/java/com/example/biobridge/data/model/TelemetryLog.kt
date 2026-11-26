@@ -8,11 +8,12 @@ data class TelemetryLog(
     val timestamp: Long = System.currentTimeMillis(),
     val taskType: String,
     val requestedMode: String,
-    val actualInferenceSource: String, // "ON_DEVICE" or "IN_CLOUD"
+    val actualInferenceSource: String, // "ON_DEVICE", "IN_CLOUD", "LOCAL_FALLBACK", "CLOUD_FAILED_TEMPLATE"
     val latencyMs: Long,
     val bytesSentToCloud: Long,
     val modelName: String,
     val isOffline: Boolean,
     val promptSnippet: String,
-    val outputSnippet: String
+    val outputSnippet: String,
+    val errorMessage: String? = null
 )

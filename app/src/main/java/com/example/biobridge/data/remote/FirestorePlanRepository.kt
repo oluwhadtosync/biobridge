@@ -92,8 +92,10 @@ class FirestorePlanRepository(private val authRepository: AuthRepository) {
     suspend fun saveWorkoutPlan(plan: WorkoutPlan) {
         try {
             userDocRef.collection("workoutPlans").document(plan.id).set(plan).await()
-            recordCloudPlanGenerated()
-            Log.d(tag, "Workout plan saved to Firestore: ${plan.id}")
+            if (!plan.isTemplateFallback) {
+                recordCloudPlanGenerated()
+            }
+            Log.d(tag, "Workout plan saved to Firestore (isTemplateFallback=${plan.isTemplateFallback}): ${plan.id}")
         } catch (e: Exception) {
             Log.w(tag, "Failed to save workout plan: ${e.message}")
         }

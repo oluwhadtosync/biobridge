@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -99,14 +101,22 @@ fun WeeklyPlanScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Brain 2 · Cloud Gemini + Google Search Grounding",
+                        text = if (plan?.isTemplateFallback == true) {
+                            "Brain 2 · Offline Template (Cloud call failed)"
+                        } else {
+                            "Brain 2 · Cloud Gemini + Google Search Grounding"
+                        },
                         color = SlateBody,
                         fontSize = 12.sp,
                         maxLines = 2,
                         lineHeight = 16.sp
                     )
                 }
-                HybridAiBadge(type = BadgeType.IN_CLOUD_GEMINI)
+                if (plan?.isTemplateFallback == true) {
+                    HybridAiBadge(type = BadgeType.CLOUD_FAILED_TEMPLATE)
+                } else {
+                    HybridAiBadge(type = BadgeType.IN_CLOUD_GEMINI)
+                }
             }
         }
 
@@ -164,6 +174,36 @@ fun WeeklyPlanScreen(
 
         // Plan Summary Card
         plan?.let { currentPlan ->
+            if (currentPlan.isTemplateFallback) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AmberWash, RoundedCornerShape(10.dp))
+                            .border(1.dp, AmberBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Warning,
+                                contentDescription = null,
+                                tint = BurntAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Template plan — cloud unavailable",
+                                color = BurntAmber,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 Column(
                     modifier = Modifier
@@ -186,17 +226,17 @@ fun WeeklyPlanScreen(
                         lineHeight = 18.sp
                     )
 
-                    // Clickable Google Search Grounding Sources
-                    if (currentPlan.groundingSources.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "CLINICAL EXERCISE-SCIENCE CITATIONS (GROUNDING):",
-                            color = RoyalCobalt,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp
-                        )
+                    // Clickable Google Search Grounding Sources (or explicit absence)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "CLINICAL EXERCISE-SCIENCE CITATIONS (GROUNDING):",
+                        color = if (currentPlan.groundingSources.isNotEmpty()) RoyalCobalt else SlateBody,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    )
 
+                    if (currentPlan.groundingSources.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -212,6 +252,13 @@ fun WeeklyPlanScreen(
                                 }
                             }
                         }
+                    } else {
+                        Text(
+                            text = "No grounding citations returned",
+                            color = SlateBody,
+                            fontSize = 12.sp,
+                            fontStyle = FontStyle.Italic
+                        )
                     }
                 }
             }
@@ -238,7 +285,7 @@ fun WeeklyPlanScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Visit the Health Vault tab and tap 'Scrub & Build Safe Plan' to generate your grounded 7-day adaptive routine.",
+                        text = "Visit the Health Vault tab and tap 'Scrub & Build Safe Plan' to generate your grounded 4-day adaptive routine.",
                         color = SlateBody,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,

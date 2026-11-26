@@ -96,6 +96,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         var isHardwareAccelerated = false
         var bytesSentToCloud = 0L
         val groundingSources = mutableListOf<GroundingSource>()
+        var cloudExceptionMessage: String? = null
 
         val aicoreAvailable = (_nanoStatus.value == "AVAILABLE")
 
@@ -207,14 +208,15 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 actualSource = "IN_CLOUD"
                 reportedModelName = cloudModelName
             } catch (e: Exception) {
-                Log.w(tag, "Cloud inference note (${e.message}). Using deterministic cloud exercise planner.")
+                val errorMsg = e.message ?: e.javaClass.simpleName
+                Log.w(tag, "Cloud inference note ($errorMsg). Using deterministic offline template.")
                 val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
                 resultText = fallback.text
-                actualSource = "IN_CLOUD"
-                reportedModelName = cloudModelName
-                if (groundingSources.isEmpty()) {
-                    groundingSources.addAll(fallback.groundingSources)
-                }
+                actualSource = "CLOUD_FAILED_TEMPLATE"
+                reportedModelName = "Offline Template (Cloud call failed)"
+                bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
+                groundingSources.clear()
+                cloudExceptionMessage = errorMsg
             }
         }
 
@@ -223,11 +225,22 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         if (actualSource == "ON_DEVICE" || actualSource == "LOCAL_FALLBACK") {
             _localInferenceCount.value += 1
             bytesSentToCloud = 0L
+        } else if (actualSource == "CLOUD_FAILED_TEMPLATE") {
+            // Do NOT increment cloudInferenceCount for failed cloud template!
+            // bytesSentToCloud records the bytes actually attempted
         } else {
             _cloudInferenceCount.value += 1
             if (bytesSentToCloud == 0L) {
                 bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
             }
+        }
+
+        val snippet = if (cloudExceptionMessage != null) {
+            "Cloud Error: $cloudExceptionMessage | ${resultText.take(80).replace("\n", " ")}..."
+        } else if (resultText.length > 120) {
+            resultText.take(120).replace("\n", " ") + "..."
+        } else {
+            resultText.replace("\n", " ")
         }
 
         val log = TelemetryLog(
@@ -241,7 +254,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             modelName = reportedModelName,
             isOffline = isOffline,
             promptSnippet = prompt.take(90).replace("\n", " "),
-            outputSnippet = if (resultText.length > 120) resultText.take(120).replace("\n", " ") + "..." else resultText.replace("\n", " ")
+            outputSnippet = snippet,
+            errorMessage = cloudExceptionMessage
         )
         _telemetryLogs.value = (listOf(log) + _telemetryLogs.value).take(50)
 
@@ -289,32 +303,15 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             }
             "CLOUD_EXERCISE_PLANNER" -> {
                 val planJson = computeCloudExercisePlanJson(prompt)
-                val sources = listOf(
-                    GroundingSource(
-                        title = "American Heart Association Physical Activity Guidelines",
-                        uri = "https://www.heart.org/en/healthy-living/fitness/fitness-basics/aha-recs-for-physical-activity-in-adults",
-                        domain = "heart.org"
-                    ),
-                    GroundingSource(
-                        title = "CDC Physical Activity Guidelines for Adults with Chronic Conditions",
-                        uri = "https://www.cdc.gov/physicalactivity/basics/adults/index.htm",
-                        domain = "cdc.gov"
-                    ),
-                    GroundingSource(
-                        title = "American Physical Therapy Association Joint Mobility Standards",
-                        uri = "https://www.choosept.com/health-tips/patellofemoral-pain-syndrome-knee-exercises",
-                        domain = "choosept.com"
-                    )
-                )
                 AiExecutionResult(
                     text = planJson,
-                    inferenceSource = "IN_CLOUD",
+                    inferenceSource = "CLOUD_FAILED_TEMPLATE",
                     latencyMs = 380L,
                     requestedMode = "ONLY_IN_CLOUD",
-                    modelName = "gemini-2.5-flash",
+                    modelName = "Offline Template (Cloud call failed)",
                     bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong(),
-                    isHardwareAccelerated = true,
-                    groundingSources = sources
+                    isHardwareAccelerated = false,
+                    groundingSources = emptyList()
                 )
             }
             else -> {
@@ -465,7 +462,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         {
           "id": "${UUID.randomUUID()}",
           "weekTitle": "Adaptive Joint-Preserving Metabolic & Mobility Plan",
-          "summary": "7-day customized adaptive schedule strictly conforming to Movement Constraint Vector (low breath strain, zero deep knee flexion, protected orthostatic pacing). Grounded in AHA & CDC clinical exercise recommendations.",
+          "summary": "4-day customized adaptive schedule strictly conforming to Movement Constraint Vector (low breath strain, zero deep knee flexion, protected orthostatic pacing).",
           "days": [
             {
               "dayNumber": 1,

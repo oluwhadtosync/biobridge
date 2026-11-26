@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -313,10 +314,12 @@ fun HudRow(label: String, value: String, valueColor: Color) {
 fun TelemetryItemCard(log: TelemetryLog) {
     val isLocal = log.actualInferenceSource == "ON_DEVICE"
     val isFallback = log.actualInferenceSource == "LOCAL_FALLBACK"
+    val isCloudFailed = log.actualInferenceSource == "CLOUD_FAILED_TEMPLATE"
 
     val (badgeText, iconVector, badgeBg, badgeTextCol, badgeBorder) = when {
         isLocal -> TelemetryBadgeConfig("ON_DEVICE", Icons.Outlined.Bolt, MintWash, ForestEmerald, MintBorder)
         isFallback -> TelemetryBadgeConfig("LOCAL_FALLBACK", Icons.Outlined.Settings, SoftMist, MutedStone, BorderMist)
+        isCloudFailed -> TelemetryBadgeConfig("CLOUD_FAILED_TEMPLATE", Icons.Outlined.CloudOff, AmberWash, BurntAmber, AmberBorder)
         else -> TelemetryBadgeConfig("IN_CLOUD", Icons.Outlined.Cloud, SkyWash, RoyalCobalt, SkyBorder)
     }
 
@@ -388,7 +391,11 @@ fun TelemetryItemCard(log: TelemetryLog) {
 
             Text(
                 text = "Egress: ${log.bytesSentToCloud} B",
-                color = if (log.bytesSentToCloud == 0L) ForestEmerald else RoyalCobalt,
+                color = when {
+                    log.bytesSentToCloud == 0L -> ForestEmerald
+                    isCloudFailed -> BurntAmber
+                    else -> RoyalCobalt
+                },
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
