@@ -1,5 +1,6 @@
 package com.example.biobridge.data.model
 
+import com.example.biobridge.data.ai.AiModels
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -38,9 +39,10 @@ data class WorkoutPlan(
     val summary: String,
     val days: List<WorkoutDay>,
     val groundingSources: List<GroundingSource> = emptyList(),
-    val cloudModelUsed: String = "gemini-2.5-flash",
+    val cloudModelUsed: String = AiModels.DEFAULT_CLOUD_MODEL,
     val latencyMs: Long = 0L,
     val isOfflineCached: Boolean = false,
     val isTemplateFallback: Boolean = false,
+    val isUngrounded: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )

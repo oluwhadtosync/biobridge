@@ -49,7 +49,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
      */
     suspend fun generateGroundedPlan(
         vector: MovementConstraintVector,
-        cloudModelName: String = "gemini-2.5-flash",
+        cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         enableGrounding: Boolean = true,
         isOffline: Boolean = false
     ): WorkoutPlan {
@@ -151,6 +151,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
             val isFallback = result.inferenceSource == "CLOUD_FAILED_TEMPLATE" || parsedDays.isEmpty()
             // Never attach fabricated grounding sources. Only show sources from real groundingMetadata.
             val sources = result.groundingSources
+            val isUngrounded = result.modelName.contains("ungrounded") || (enableGrounding && sources.isEmpty() && !isFallback)
 
             WorkoutPlan(
                 id = UUID.randomUUID().toString(),
@@ -162,6 +163,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 latencyMs = result.latencyMs,
                 isOfflineCached = false,
                 isTemplateFallback = isFallback,
+                isUngrounded = isUngrounded,
                 createdAt = System.currentTimeMillis()
             )
         } catch (e: Exception) {
@@ -176,6 +178,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 latencyMs = result.latencyMs,
                 isOfflineCached = false,
                 isTemplateFallback = true,
+                isUngrounded = false,
                 createdAt = System.currentTimeMillis()
             )
         }

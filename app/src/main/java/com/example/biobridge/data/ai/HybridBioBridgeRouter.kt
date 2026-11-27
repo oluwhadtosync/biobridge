@@ -11,8 +11,10 @@ import com.google.firebase.ai.DownloadStatus
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
+import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.OnDeviceModelStatus
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.FirebaseAIOnDeviceNotAvailableException
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.generationConfig
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
 data class AiExecutionResult(
@@ -59,18 +62,50 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
     private val _nanoDownloadProgress = MutableStateFlow<Int?>(null)
     val nanoDownloadProgress: StateFlow<Int?> = _nanoDownloadProgress.asStateFlow()
 
+    private val _nanoModelName = MutableStateFlow<String?>(null)
+    val nanoModelName: StateFlow<String?> = _nanoModelName.asStateFlow()
+
+    var onDeviceModelOptionString: String = "PREVIEW"
+
+    fun getOnDeviceModelOption(): OnDeviceModelOption {
+        return when (onDeviceModelOptionString.uppercase()) {
+            "STABLE" -> OnDeviceModelOption.STABLE
+            "PREVIEW_FAST" -> OnDeviceModelOption.PREVIEW_FAST
+            else -> OnDeviceModelOption.PREVIEW
+        }
+    }
+
+    fun getFormattedNanoName(): String {
+        val raw = _nanoModelName.value
+        return if (!raw.isNullOrBlank()) "Gemini Nano ($raw) via AICore" else "Gemini Nano via AICore"
+    }
+
     private val routerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var downloadJob: Job? = null
 
     suspend fun checkOnDeviceModelReadiness(): String = withContext(Dispatchers.IO) {
         try {
             val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-            val onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
+            val onDeviceConfig = OnDeviceConfig(
+                mode = InferenceMode.PREFER_ON_DEVICE,
+                modelOption = getOnDeviceModelOption()
+            )
             val generativeModel = firebaseAi.generativeModel(
-                modelName = "gemini-2.5-flash",
+                modelName = AiModels.DEFAULT_CLOUD_MODEL,
                 onDeviceConfig = onDeviceConfig
             )
-            val status = generativeModel.onDeviceExtension?.checkStatus()
+            val ext = generativeModel.onDeviceExtension
+            if (ext != null) {
+                try {
+                    val rawName = ext.getModelName()
+                    if (!rawName.isNullOrBlank()) {
+                        _nanoModelName.value = rawName
+                    }
+                } catch (e: Exception) {
+                    Log.d(tag, "getModelName note: ${e.message}")
+                }
+            }
+            val status = ext?.checkStatus()
             val statusStr = when (status) {
                 OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
                 OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
@@ -85,6 +120,15 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 statusStr
             }
             _isNanoReady.value = (statusStr == "AVAILABLE")
+
+            if (statusStr == "AVAILABLE" && ext != null) {
+                try {
+                    ext.warmUp()
+                    Log.d(tag, "Gemini Nano warmUp executed in checkOnDeviceModelReadiness.")
+                } catch (e: Exception) {
+                    Log.d(tag, "warmUp note: ${e.message}")
+                }
+            }
 
             // Auto-start download if downloadable on real hardware
             if (statusStr == "DOWNLOADABLE") {
@@ -107,13 +151,22 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 _nanoStatus.value = "DOWNLOADING (0%)"
                 _nanoDownloadProgress.value = 0
                 val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-                val onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
+                val onDeviceConfig = OnDeviceConfig(
+                    mode = InferenceMode.PREFER_ON_DEVICE,
+                    modelOption = getOnDeviceModelOption()
+                )
                 val generativeModel = firebaseAi.generativeModel(
-                    modelName = "gemini-2.5-flash",
+                    modelName = AiModels.DEFAULT_CLOUD_MODEL,
                     onDeviceConfig = onDeviceConfig
                 )
                 val ext = generativeModel.onDeviceExtension
                 if (ext != null) {
+                    try {
+                        val name = ext.getModelName()
+                        if (!name.isNullOrBlank()) _nanoModelName.value = name
+                    } catch (e: Exception) {
+                        Log.d(tag, "getModelName note: ${e.message}")
+                    }
                     var totalBytes = 1L
                     ext.download().collect { downloadStatus ->
                         when (downloadStatus) {
@@ -131,9 +184,27 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                             }
                             is DownloadStatus.DownloadCompleted -> {
                                 _nanoDownloadProgress.value = null
-                                _nanoStatus.value = "AVAILABLE"
-                                _isNanoReady.value = true
-                                Log.i(tag, "Gemini Nano on-device model download complete. AICore is AVAILABLE.")
+                                val refreshed = try {
+                                    when (ext.checkStatus()) {
+                                        OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
+                                        OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
+                                        OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                                        else -> "UNAVAILABLE"
+                                    }
+                                } catch (e: Exception) {
+                                    "AVAILABLE"
+                                }
+                                _nanoStatus.value = refreshed
+                                _isNanoReady.value = (refreshed == "AVAILABLE")
+                                Log.i(tag, "Gemini Nano download complete. Post-download status: $refreshed.")
+                                if (refreshed == "AVAILABLE") {
+                                    try {
+                                        ext.warmUp()
+                                        Log.i(tag, "Gemini Nano warmUp executed after download.")
+                                    } catch (e: Exception) {
+                                        Log.d(tag, "warmUp error: ${e.message}")
+                                    }
+                                }
                             }
                             is DownloadStatus.DownloadFailed -> {
                                 _nanoDownloadProgress.value = null
@@ -160,9 +231,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         prompt: String,
         mode: InferenceMode,
         taskType: String,
-        cloudModelName: String = "gemini-2.5-flash",
+        cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         enableGrounding: Boolean = true,
-        allowNanoCloudFallback: Boolean = false,
         maxTokens: Int? = 1024,
         isOffline: Boolean = false
     ): AiExecutionResult = withContext(Dispatchers.IO) {
@@ -175,21 +245,32 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         val groundingSources = mutableListOf<GroundingSource>()
         var cloudExceptionMessage: String? = null
 
-        val aicoreAvailable = (_nanoStatus.value == "AVAILABLE")
-
         if (mode == InferenceMode.ONLY_ON_DEVICE) {
             // Re-check status cheaply before each ONLY_ON_DEVICE call
-            val freshStatus = checkOnDeviceModelReadiness()
-            val freshAicoreReady = (freshStatus == "AVAILABLE")
+            var freshStatus = checkOnDeviceModelReadiness()
 
-            // Task requires on-device privacy
-            if (freshAicoreReady) {
-                // Real Gemini Nano 4 hardware inference
+            // If status is DOWNLOADABLE/DOWNLOADING, await the download flow (timeout ~20s)
+            if (freshStatus == "DOWNLOADABLE" || freshStatus.startsWith("DOWNLOADING")) {
+                try {
+                    withTimeout(20_000L) {
+                        val job = startOnDeviceModelDownload()
+                        job?.join()
+                    }
+                } catch (e: Exception) {
+                    Log.w(tag, "Awaiting Nano download timed out/cancelled: ${e.message}")
+                }
+                freshStatus = checkOnDeviceModelReadiness()
+            }
+
+            // Task requires on-device privacy (Zero Cloud Egress)
+            if (freshStatus == "AVAILABLE") {
+                // Real Gemini Nano hardware inference
                 try {
                     val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
                     val onDeviceConfig = OnDeviceConfig(
                         mode = InferenceMode.ONLY_ON_DEVICE,
-                        maxOutputTokens = maxTokens
+                        maxOutputTokens = maxTokens,
+                        modelOption = getOnDeviceModelOption()
                     )
                     val generativeModel = firebaseAi.generativeModel(
                         modelName = cloudModelName,
@@ -203,37 +284,15 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                     if (!output.isNullOrBlank()) {
                         resultText = output
                         actualSource = "ON_DEVICE"
-                        reportedModelName = "Gemini Nano 4 (AICore)"
+                        reportedModelName = getFormattedNanoName()
                         isHardwareAccelerated = true
                         bytesSentToCloud = 0L
                     } else {
                         throw IllegalStateException("Empty output from on-device model")
                     }
                 } catch (e: Exception) {
-                    Log.w(tag, "On-device inference error: ${e.message}. Using honest local safety rule fallback.")
-                    val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
-                    resultText = fallback.text
-                    actualSource = "LOCAL_FALLBACK"
-                    reportedModelName = "Local Rule Fallback (No AICore)"
-                    bytesSentToCloud = 0L
-                }
-            } else if (!isOffline && allowNanoCloudFallback) {
-                // Fallback to cloud allowed by Remote Config policy
-                try {
-                    val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-                    val generativeModel = firebaseAi.generativeModel(
-                        modelName = cloudModelName,
-                        generationConfig = generationConfig {
-                            responseMimeType = "application/json"
-                        }
-                    )
-                    bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
-                    val response = generativeModel.generateContent(prompt)
-                    resultText = response.text ?: ""
-                    actualSource = "IN_CLOUD"
-                    reportedModelName = cloudModelName
-                } catch (e: Exception) {
-                    Log.w(tag, "Cloud fallback error: ${e.message}. Using local safety engine.")
+                    val errorClass = e.javaClass.simpleName
+                    Log.w(tag, "On-device inference exception ($errorClass: ${e.message}). Using honest local safety rule fallback.")
                     val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
                     resultText = fallback.text
                     actualSource = "LOCAL_FALLBACK"
@@ -241,7 +300,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                     bytesSentToCloud = 0L
                 }
             } else {
-                // Honest Local Rule Fallback: AICore is UNAVAILABLE and no cloud fallback
+                // Honest Local Rule Fallback: AICore is UNAVAILABLE / not ready
                 val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
                 resultText = fallback.text
                 actualSource = "LOCAL_FALLBACK"
@@ -267,7 +326,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                     val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
                     val onDeviceConfig = OnDeviceConfig(
                         mode = effectiveMode,
-                        maxOutputTokens = maxTokens
+                        maxOutputTokens = maxTokens,
+                        modelOption = getOnDeviceModelOption()
                     )
                     val generativeModel = firebaseAi.generativeModel(
                         modelName = cloudModelName,
@@ -290,7 +350,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                             else -> if (_isNanoReady.value || isNanoAvailable) "ON_DEVICE" else "IN_CLOUD"
                         }
                         if (actualSource == "ON_DEVICE") {
-                            reportedModelName = "Gemini Nano 4 (AICore)"
+                            reportedModelName = getFormattedNanoName()
                             isHardwareAccelerated = true
                             bytesSentToCloud = 0L
                         } else {
@@ -317,41 +377,72 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
             try {
                 val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-                val tools = if (enableGrounding) listOf(Tool.googleSearch()) else emptyList()
-                val generativeModel = firebaseAi.generativeModel(
-                    modelName = cloudModelName,
-                    generationConfig = generationConfig {
-                        responseMimeType = "application/json"
-                    },
-                    tools = tools
-                )
-                val response = generativeModel.generateContent(prompt)
-                resultText = response.text ?: ""
+                var responseText = ""
+                var wasGrounded = false
+                var usedModelName = cloudModelName
 
-                // Extract Grounding metadata if available
-                try {
-                    val candidate = response.candidates.firstOrNull()
-                    val metadata = candidate?.groundingMetadata
-                    metadata?.groundingChunks?.forEach { chunk ->
-                        chunk.web?.let { web ->
-                            groundingSources.add(
-                                GroundingSource(
-                                    title = web.title ?: "Exercise Science Guideline",
-                                    uri = web.uri ?: "https://www.cdc.gov/physicalactivity",
-                                    domain = web.domain ?: "cdc.gov"
-                                )
-                            )
+                if (enableGrounding) {
+                    try {
+                        val groundedModel = firebaseAi.generativeModel(
+                            modelName = cloudModelName,
+                            generationConfig = generationConfig {
+                                responseMimeType = "application/json"
+                            },
+                            tools = listOf(Tool.googleSearch())
+                        )
+                        val response = groundedModel.generateContent(prompt)
+                        responseText = response.text ?: ""
+                        if (responseText.isNotBlank()) {
+                            wasGrounded = true
+                            try {
+                                val candidate = response.candidates.firstOrNull()
+                                val metadata = candidate?.groundingMetadata
+                                metadata?.groundingChunks?.forEach { chunk ->
+                                    chunk.web?.let { web ->
+                                        groundingSources.add(
+                                            GroundingSource(
+                                                title = web.title ?: "Exercise Science Guideline",
+                                                uri = web.uri ?: "https://www.cdc.gov/physicalactivity",
+                                                domain = web.domain ?: "cdc.gov"
+                                            )
+                                        )
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.d(tag, "Grounding metadata parsing note: ${e.message}")
+                            }
                         }
+                    } catch (groundingEx: Exception) {
+                        val gMsg = groundingEx.message ?: groundingEx.javaClass.simpleName
+                        Log.w(tag, "Grounding with Tool.googleSearch() failed ($gMsg). Retrying once without tools (ungrounded).")
+                        cloudExceptionMessage = "Grounding failed ($gMsg) -> retried ungrounded"
                     }
-                } catch (e: Exception) {
-                    Log.d(tag, "Grounding metadata parsing note: ${e.message}")
                 }
 
-                if (resultText.isBlank()) {
+                if (responseText.isBlank()) {
+                    // Retry once without tools (ungrounded) or execute ungrounded directly
+                    val ungroundedModel = firebaseAi.generativeModel(
+                        modelName = cloudModelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                        },
+                        tools = emptyList()
+                    )
+                    val response = ungroundedModel.generateContent(prompt)
+                    responseText = response.text ?: ""
+                    wasGrounded = false
+                    groundingSources.clear()
+                    if (enableGrounding) {
+                        usedModelName = "$cloudModelName (ungrounded)"
+                    }
+                }
+
+                if (responseText.isBlank()) {
                     throw IllegalStateException("Empty response returned from cloud model")
                 }
+                resultText = responseText
                 actualSource = "IN_CLOUD"
-                reportedModelName = cloudModelName
+                reportedModelName = usedModelName
             } catch (e: Exception) {
                 val errorMsg = e.message ?: e.javaClass.simpleName
                 Log.w(tag, "Cloud inference note ($errorMsg). Using deterministic offline template.")
@@ -426,7 +517,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         )
     }
 
-    private fun executeFallbackEngine(
+    internal fun executeFallbackEngine(
         taskType: String,
         prompt: String,
         enableGrounding: Boolean
@@ -771,5 +862,46 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
 
     private fun computeLocalCoachExplanation(prompt: String): String {
         return "Today's adapted session is structured to protect your active joint constraints while maintaining steady, low breath strain. Prioritize smooth diaphragmatic breathing and focus on controlled muscle activation without forcing range of motion."
+    }
+
+    fun checkLocalRedFlag(healthText: String): Pair<Boolean, String?> {
+        val lower = healthText.lowercase()
+        val isChestPain = lower.contains("chest pain") || lower.contains("chest pressure") || lower.contains("radiating")
+        val isSevereBreath = lower.contains("shortness of breath at rest") || lower.contains("severe shortness of breath")
+        val isDizzyOrFaint = lower.contains("dizzy") || lower.contains("faint") || lower.contains("syncope")
+        val isAcuteSwelling = lower.contains("severe swelling") || lower.contains("sudden numbness")
+
+        val hasRedFlag = isChestPain || isSevereBreath || isDizzyOrFaint || isAcuteSwelling
+        if (!hasRedFlag) return Pair(false, null)
+
+        val reasons = mutableListOf<String>()
+        if (isChestPain) reasons.add("Acute chest pressure/pain")
+        if (isSevereBreath) reasons.add("Severe resting dyspnea")
+        if (isDizzyOrFaint) reasons.add("Acute dizziness/fainting sensation")
+        if (isAcuteSwelling) reasons.add("Sudden neurological or peripheral swelling")
+        return Pair(true, reasons.joinToString("; "))
+    }
+
+    fun logParseFailureFallback(
+        taskType: String,
+        prompt: String,
+        rawOutput: String,
+        error: String
+    ) {
+        val log = TelemetryLog(
+            id = UUID.randomUUID().toString(),
+            timestamp = System.currentTimeMillis(),
+            taskType = taskType,
+            requestedMode = "ONLY_ON_DEVICE",
+            actualInferenceSource = "ON_DEVICE_PARSE_FAILED→LOCAL_FALLBACK",
+            latencyMs = 12L,
+            bytesSentToCloud = 0L,
+            modelName = "Local Rule Fallback (Parse Failed)",
+            isOffline = false,
+            promptSnippet = prompt.take(90).replace("\n", " "),
+            outputSnippet = "Parse Error: $error | ${rawOutput.take(80).replace("\n", " ")}",
+            errorMessage = "Parse failure: $error"
+        )
+        _telemetryLogs.value = (listOf(log) + _telemetryLogs.value).take(50)
     }
 }

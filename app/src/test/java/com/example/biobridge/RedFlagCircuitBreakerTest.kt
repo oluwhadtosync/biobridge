@@ -1,5 +1,6 @@
 package com.example.biobridge
 
+import com.example.biobridge.data.ai.AiModels
 import com.example.biobridge.data.ai.CloudExercisePlannerService
 import com.example.biobridge.data.ai.HybridBioBridgeRouter
 import com.example.biobridge.data.ai.OnDevicePrivacyFirewallService
@@ -47,7 +48,7 @@ class RedFlagCircuitBreakerTest {
         try {
             planner.generateGroundedPlan(
                 vector = redFlagVector,
-                cloudModelName = "gemini-2.5-flash",
+                cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
                 isOffline = false
             )
             fail("Expected IllegalStateException when generating cloud workout with active red-flag!")

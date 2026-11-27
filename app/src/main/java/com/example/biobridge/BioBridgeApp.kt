@@ -44,6 +44,8 @@ class BioBridgeApp : Application() {
         private set
     lateinit var cloudPlannerService: CloudExercisePlannerService
         private set
+    lateinit var diagnosticsService: com.example.biobridge.data.ai.FirebaseDiagnosticsService
+        private set
     lateinit var queueCoordinator: PendingPlanQueueCoordinator
         private set
 
@@ -69,6 +71,7 @@ class BioBridgeApp : Application() {
         privacyFirewallService = OnDevicePrivacyFirewallService(hybridRouter)
         readinessGatekeeperService = MorningReadinessGatekeeperService(hybridRouter)
         cloudPlannerService = CloudExercisePlannerService(hybridRouter)
+        diagnosticsService = com.example.biobridge.data.ai.FirebaseDiagnosticsService(this)
 
         queueCoordinator = PendingPlanQueueCoordinator(
             localVault = localVaultRepository,

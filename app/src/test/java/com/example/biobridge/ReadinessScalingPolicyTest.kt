@@ -121,4 +121,34 @@ class ReadinessScalingPolicyTest {
         assertEquals(30, resultDay.adaptedDurationMinutes)
         assertFalse(highReadinessCheckIn.isScaledDown)
     }
+
+    @Test
+    fun testReadinessParseFailureLabelledAsFallbackNotOnDevice() = runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        // Simulate parse failure logging when Nano returns non-JSON or malformed output
+        router.logParseFailureFallback(
+            taskType = "DAILY_READINESS_GATEKEEPER",
+            prompt = "Evaluate morning athlete check-in locally",
+            rawOutput = "Unparseable conversational text from Nano without JSON",
+            error = "Unexpected JSON token"
+        )
+
+        val latestLog = router.telemetryLogs.value.firstOrNull()
+        org.junit.Assert.assertNotNull(latestLog)
+        org.junit.Assert.assertNotEquals("ON_DEVICE", latestLog?.actualInferenceSource)
+        org.junit.Assert.assertEquals("ON_DEVICE_PARSE_FAILED→LOCAL_FALLBACK", latestLog?.actualInferenceSource)
+        org.junit.Assert.assertEquals(0L, latestLog?.bytesSentToCloud)
+    }
+
+    @Test
+    fun testReadinessStripFencesHandlesMarkdownFencesAndProse() {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        val fenced = "```json\n{\"readinessScore\": 75, \"isScaledDown\": false}\n```"
+        assertEquals("{\"readinessScore\": 75, \"isScaledDown\": false}", gatekeeper.stripFences(fenced))
+
+        val prose = "Here is the response: {\"readinessScore\": 50, \"isScaledDown\": true} Hope this helps!"
+        assertEquals("{\"readinessScore\": 50, \"isScaledDown\": true}", gatekeeper.stripFences(prose))
+    }
 }

@@ -16,6 +16,20 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
     private val tag = "PrivacyFirewall"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
+    fun stripFences(text: String): String {
+        val trimmed = text.trim()
+        val match = Regex("""```(?:json)?\s*([\s\S]*?)\s*```""").find(trimmed)
+        if (match != null) {
+            return match.groupValues[1].trim()
+        }
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1).trim()
+        }
+        return trimmed
+    }
+
     /**
      * Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano 4)
      * Strictly runs locally on the phone's hardware.
@@ -24,7 +38,7 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
      */
     suspend fun scrubAndExtractConstraints(
         rawHealthText: String,
-        allowNanoCloudFallback: Boolean = false,
+        cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         isOffline: Boolean = false
     ): MovementConstraintVector {
         val prompt = """
@@ -67,22 +81,39 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             prompt = prompt,
             mode = InferenceMode.ONLY_ON_DEVICE,
             taskType = "PHI_FIREWALL_SCRUBBER",
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = cloudModelName,
             enableGrounding = false,
-            allowNanoCloudFallback = allowNanoCloudFallback,
             maxTokens = 512,
             isOffline = isOffline
         )
 
+        // Defense in depth: ALWAYS run local regex red-flag detector on raw text
+        val regexCheck = router.checkLocalRedFlag(rawHealthText)
+        val regexRedFlag = regexCheck.first
+
         return try {
-            val root = json.parseToJsonElement(result.text).jsonObject
-            val redFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
-            val reason = root["redFlagReason"]?.jsonPrimitive?.content
-            val intensity = root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE"
-            val avoids = root["avoidJointLoad"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }
-                ?: listOf("deep_knee_flexion", "high_impact")
-            val cardio = root["cardioMode"]?.jsonPrimitive?.content ?: "steady_state_low_breath_strain"
-            val maxMinutes = root["maxSessionMinutes"]?.jsonPrimitive?.intOrNull ?: 30
+            val cleanJson = stripFences(result.text)
+            val root = json.parseToJsonElement(cleanJson).jsonObject
+            val nanoRedFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
+            val nanoReason = root["redFlagReason"]?.jsonPrimitive?.content
+
+            // Defense in depth: redFlagDetected = nanoResult || regexResult
+            val finalRedFlag = nanoRedFlag || regexRedFlag
+            val finalReason = when {
+                nanoRedFlag && regexRedFlag -> listOfNotNull(nanoReason, regexCheck.second).joinToString("; ")
+                regexRedFlag -> regexCheck.second
+                else -> nanoReason
+            }
+
+            val intensity = if (finalRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE")
+            val avoids = if (finalRedFlag) {
+                listOf("all_strenuous_load", "high_impact", "cardiovascular_strain")
+            } else {
+                root["avoidJointLoad"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }
+                    ?: listOf("deep_knee_flexion", "high_impact")
+            }
+            val cardio = if (finalRedFlag) "rest_and_recovery_only" else (root["cardioMode"]?.jsonPrimitive?.content ?: "steady_state_low_breath_strain")
+            val maxMinutes = if (finalRedFlag) 0 else (root["maxSessionMinutes"]?.jsonPrimitive?.intOrNull ?: 30)
             val redactedCount = root["redactedTagCount"]?.jsonPrimitive?.intOrNull ?: 3
             val categories = root["redactedCategories"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }
                 ?: listOf("Medication", "Joint Mechanics")
@@ -91,8 +122,8 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             val localLatency = (System.currentTimeMillis() - startTime).coerceAtLeast(result.latencyMs)
 
             MovementConstraintVector(
-                redFlagDetected = redFlag,
-                redFlagReason = reason,
+                redFlagDetected = finalRedFlag,
+                redFlagReason = finalReason,
                 intensityCap = intensity,
                 avoidJointLoad = avoids,
                 cardioMode = cardio,
@@ -104,18 +135,37 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
                 localTimestamp = System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(tag, "Failed to parse on-device vector: ${e.message}")
+            Log.e(tag, "Failed to parse on-device vector: ${e.message}. Using full local rule engine fallback.")
+            // Log parse failure in telemetry with source "ON_DEVICE_PARSE_FAILED→LOCAL_FALLBACK"
+            router.logParseFailureFallback(
+                taskType = "PHI_FIREWALL_SCRUBBER",
+                prompt = prompt,
+                rawOutput = result.text,
+                error = e.message ?: "JSON parse error"
+            )
+
+            // Never default redFlagDetected=false on parse failure! Use full local rule engine result
+            val fallback = router.executeFallbackEngine("PHI_FIREWALL_SCRUBBER", rawHealthText, enableGrounding = false)
+            val cleanFallback = stripFences(fallback.text)
+            val root = json.parseToJsonElement(cleanFallback).jsonObject
+            val fbRedFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
+            val combinedRedFlag = fbRedFlag || regexRedFlag
+
             MovementConstraintVector(
-                redFlagDetected = false,
-                redFlagReason = null,
-                intensityCap = "LOW_TO_MODERATE",
-                avoidJointLoad = listOf("deep_knee_flexion", "high_impact"),
-                cardioMode = "steady_state_low_breath_strain",
-                maxSessionMinutes = 30,
-                redactedTagCount = 3,
-                redactedCategories = listOf("Medication", "Joint Mechanics", "Sleep Deficit"),
-                rawTextWordCount = rawHealthText.split("\\s+".toRegex()).size,
-                localLatencyMs = result.latencyMs,
+                redFlagDetected = combinedRedFlag,
+                redFlagReason = if (combinedRedFlag) (root["redFlagReason"]?.jsonPrimitive?.content ?: regexCheck.second) else null,
+                intensityCap = if (combinedRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE"),
+                avoidJointLoad = if (combinedRedFlag) {
+                    listOf("all_strenuous_load", "high_impact", "cardiovascular_strain")
+                } else {
+                    root["avoidJointLoad"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: listOf("deep_knee_flexion", "high_impact")
+                },
+                cardioMode = if (combinedRedFlag) "rest_and_recovery_only" else (root["cardioMode"]?.jsonPrimitive?.content ?: "steady_state_low_breath_strain"),
+                maxSessionMinutes = if (combinedRedFlag) 0 else (root["maxSessionMinutes"]?.jsonPrimitive?.intOrNull ?: 30),
+                redactedTagCount = root["redactedTagCount"]?.jsonPrimitive?.intOrNull ?: 3,
+                redactedCategories = root["redactedCategories"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: listOf("Medication", "Joint Mechanics"),
+                rawTextWordCount = rawHealthText.split("\\s+".toRegex()).filter { it.isNotBlank() }.size,
+                localLatencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(15L),
                 localTimestamp = System.currentTimeMillis()
             )
         }

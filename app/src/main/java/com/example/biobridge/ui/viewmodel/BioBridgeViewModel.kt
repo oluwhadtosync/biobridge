@@ -44,6 +44,28 @@ class BioBridgeViewModel(
     val cloudInferenceCount = app.hybridRouter.cloudInferenceCount
     val nanoStatus = app.hybridRouter.nanoStatus
     val nanoDownloadProgress = app.hybridRouter.nanoDownloadProgress
+    val nanoModelName = app.hybridRouter.nanoModelName
+
+    private val _diagnosticResults = MutableStateFlow<List<com.example.biobridge.data.ai.DiagnosticItem>>(emptyList())
+    val diagnosticResults: StateFlow<List<com.example.biobridge.data.ai.DiagnosticItem>> = _diagnosticResults.asStateFlow()
+
+    private val _isRunningDiagnostics = MutableStateFlow(false)
+    val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
+
+    fun runDiagnostics() {
+        viewModelScope.launch {
+            _isRunningDiagnostics.value = true
+            try {
+                val config = app.remoteConfigManager.configState.value
+                val results = app.diagnosticsService.runDiagnostics(config.cloudModelName)
+                _diagnosticResults.value = results
+            } catch (e: Exception) {
+                Log.e(tag, "Diagnostics run error: ${e.message}")
+            } finally {
+                _isRunningDiagnostics.value = false
+            }
+        }
+    }
 
     fun retryOrDownloadNano() {
         app.hybridRouter.startOnDeviceModelDownload()
@@ -200,7 +222,7 @@ class BioBridgeViewModel(
                     energyLevel = energyLevel,
                     flareNote = flareNote,
                     threshold = config.readinessScaleDownThreshold,
-                    allowNanoCloudFallback = config.allowNanoCloudFallback,
+                    cloudModelName = config.cloudModelName,
                     isOffline = isOffline.value
                 )
                 app.localVaultRepository.saveCheckIn(checkIn)
@@ -229,7 +251,7 @@ class BioBridgeViewModel(
                 // 1. Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano 4)
                 val vector = app.privacyFirewallService.scrubAndExtractConstraints(
                     rawHealthText = rawText,
-                    allowNanoCloudFallback = config.allowNanoCloudFallback,
+                    cloudModelName = config.cloudModelName,
                     isOffline = isOffline.value
                 )
                 _activeVector.value = vector

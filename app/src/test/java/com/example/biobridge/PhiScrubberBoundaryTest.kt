@@ -81,4 +81,63 @@ class PhiScrubberBoundaryTest {
         // Should not throw
         planner.assertStrictlyScrubbed(cleanJson)
     }
+
+    @Test
+    fun testOnlyOnDeviceNeverSendsBytesToCloud() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val prompt = "Raw private context: lisinopril 20mg, asthma inhaler twice daily, bilateral knee pain"
+
+        val result = router.executeInference(
+            prompt = prompt,
+            mode = com.google.firebase.ai.InferenceMode.ONLY_ON_DEVICE,
+            taskType = "PHI_FIREWALL_SCRUBBER",
+            isOffline = false // Even when online, MUST NEVER send bytes to cloud
+        )
+
+        org.junit.Assert.assertEquals("ONLY_ON_DEVICE mode must enforce 0 bytes sent to cloud", 0L, result.bytesSentToCloud)
+        val latestLog = router.telemetryLogs.value.firstOrNull()
+        org.junit.Assert.assertEquals(0L, latestLog?.bytesSentToCloud)
+    }
+
+    @Test
+    fun testNanoOutputWrappedInJsonFencesParsesCorrectly() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val firewall = com.example.biobridge.data.ai.OnDevicePrivacyFirewallService(router)
+
+        val fencedJson = """
+            ```json
+            {
+              "redFlagDetected": false,
+              "redFlagReason": null,
+              "intensityCap": "LOW",
+              "avoidJointLoad": ["deep_knee_flexion"],
+              "cardioMode": "zone_2_nasal_breathing",
+              "maxSessionMinutes": 20,
+              "redactedTagCount": 2,
+              "redactedCategories": ["Medication", "Joint Mechanics"]
+            }
+            ```
+        """.trimIndent()
+
+        val clean = firewall.stripFences(fencedJson)
+        val root = json.parseToJsonElement(clean)
+        assertTrue(root.toString().contains("deep_knee_flexion"))
+    }
+
+    @Test
+    fun testUnparseableNanoOutputWithChestPainInputStillYieldsRedFlagTrue() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val firewall = com.example.biobridge.data.ai.OnDevicePrivacyFirewallService(router)
+
+        val rawContextWithChestPain = "Sudden acute chest pressure radiating down left arm, feeling dizzy and short of breath"
+
+        val vector = firewall.scrubAndExtractConstraints(
+            rawHealthText = rawContextWithChestPain,
+            isOffline = true
+        )
+
+        assertTrue("Defense-in-depth must detect acute chest pain even on parse fallback", vector.redFlagDetected)
+        org.junit.Assert.assertEquals("REST_ONLY", vector.intensityCap)
+        org.junit.Assert.assertEquals(0, vector.maxSessionMinutes)
+    }
 }

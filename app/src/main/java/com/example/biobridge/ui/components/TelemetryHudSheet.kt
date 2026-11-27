@@ -74,6 +74,7 @@ import java.util.Locale
 fun TelemetryHudSheet(
     onDismiss: () -> Unit,
     nanoStatus: String,
+    nanoModelName: String? = null,
     nanoDownloadProgress: Int? = null,
     onDownloadNano: () -> Unit = {},
     isOffline: Boolean,
@@ -82,6 +83,9 @@ fun TelemetryHudSheet(
     config: BioBridgeConfigValues,
     onSyncConfig: () -> Unit,
     telemetryLogs: List<TelemetryLog>,
+    diagnosticResults: List<com.example.biobridge.data.ai.DiagnosticItem> = emptyList(),
+    isRunningDiagnostics: Boolean = false,
+    onRunDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -160,7 +164,7 @@ fun TelemetryHudSheet(
                     )
 
                     HudRow(
-                        label = "On-Device AICore (Nano 4)",
+                        label = "On-Device AICore Status",
                         value = nanoStatus,
                         valueColor = when {
                             nanoStatus == "AVAILABLE" -> ForestEmerald
@@ -168,6 +172,12 @@ fun TelemetryHudSheet(
                             nanoStatus == "DOWNLOADABLE" -> BurntAmber
                             else -> ClinicalCrimson
                         }
+                    )
+
+                    HudRow(
+                        label = "On-Device Model Name",
+                        value = if (!nanoModelName.isNullOrBlank()) "Gemini Nano ($nanoModelName)" else "AICore Gemini Nano",
+                        valueColor = if (nanoStatus == "AVAILABLE") ForestEmerald else SlateBody
                     )
 
                     // Download Progress Row (when downloading)
@@ -311,12 +321,103 @@ fun TelemetryHudSheet(
                     HudRow("readiness_scale_down_threshold", "${config.readinessScaleDownThreshold}", ForestEmerald)
                     HudRow("cloud_model_name", config.cloudModelName, RoyalCobalt)
                     HudRow("enable_search_grounding", "${config.enableSearchGrounding}", ForestEmerald)
-                    HudRow("allow_nano_cloud_fallback", "${config.allowNanoCloudFallback}", SlateBody)
+                    HudRow("on_device_model_option", config.onDeviceModelOption, RoyalCobalt)
                     HudRow("default_weekly_days", "${config.defaultWeeklyDays} days", CharcoalInk)
                 }
             }
 
-            // 3. Rolling Telemetry Stream
+            // 3. System & Firebase Runtime Diagnostics Card
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PureWhite, RoundedCornerShape(14.dp))
+                        .border(1.dp, BorderMist, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "RUNTIME SETUP DIAGNOSTICS",
+                            color = DeepTeal,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = onRunDiagnostics,
+                            enabled = !isRunningDiagnostics,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, DeepTeal),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DeepTeal)
+                        ) {
+                            Text(
+                                text = if (isRunningDiagnostics) "Testing…" else "Run Diagnostics",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (diagnosticResults.isEmpty()) {
+                        Text(
+                            text = "Tap 'Run Diagnostics' to verify Firebase Core, App Check token exchange, 1-token Cloud Gemini ping, and AICore Nano status.",
+                            color = SlateBody,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    } else {
+                        diagnosticResults.forEach { item ->
+                            val badgeBg = if (item.passed) MintWash else AmberWash
+                            val badgeBorder = if (item.passed) MintBorder else AmberBorder
+                            val textCol = if (item.passed) ForestEmerald else BurntAmber
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(badgeBg, RoundedCornerShape(8.dp))
+                                    .border(1.dp, badgeBorder, RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        color = CharcoalInk,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (item.passed) "PASS" else "FAIL",
+                                        color = textCol,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = item.detail,
+                                    color = CharcoalInk,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Rolling Telemetry Stream
             item {
                 Text(
                     text = "ROLLING INFERENCE STREAM (${telemetryLogs.size})",
@@ -379,12 +480,15 @@ fun HudRow(label: String, value: String, valueColor: Color) {
 @Composable
 fun TelemetryItemCard(log: TelemetryLog) {
     val isLocal = log.actualInferenceSource == "ON_DEVICE"
-    val isFallback = log.actualInferenceSource == "LOCAL_FALLBACK"
+    val isFallback = log.actualInferenceSource == "LOCAL_FALLBACK" || log.actualInferenceSource.contains("FALLBACK")
     val isCloudFailed = log.actualInferenceSource == "CLOUD_FAILED_TEMPLATE"
 
     val (badgeText, iconVector, badgeBg, badgeTextCol, badgeBorder) = when {
         isLocal -> TelemetryBadgeConfig("ON_DEVICE", Icons.Outlined.Bolt, MintWash, ForestEmerald, MintBorder)
-        isFallback -> TelemetryBadgeConfig("LOCAL_FALLBACK", Icons.Outlined.Settings, SoftMist, MutedStone, BorderMist)
+        isFallback -> TelemetryBadgeConfig(
+            if (log.actualInferenceSource.contains("PARSE")) "PARSE_FALLBACK" else "LOCAL_FALLBACK",
+            Icons.Outlined.Settings, SoftMist, MutedStone, BorderMist
+        )
         isCloudFailed -> TelemetryBadgeConfig("CLOUD_FAILED_TEMPLATE", Icons.Outlined.CloudOff, AmberWash, BurntAmber, AmberBorder)
         else -> TelemetryBadgeConfig("IN_CLOUD", Icons.Outlined.Cloud, SkyWash, RoyalCobalt, SkyBorder)
     }

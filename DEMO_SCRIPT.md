@@ -31,7 +31,7 @@
   - The plan displays: **"Adaptive Joint-Preserving Metabolic & Mobility Plan"**.
   - Show the 4-day adaptive schedule with zero knee shear exercises (Recumbent Bike, Bilateral Glute Bridges).
   - Scroll to the clickable **Clinical Exercise-Science Citations (Grounding)** section showing AHA and CDC chips.
-  - Tap the Telemetry Pill again to show `Task: CLOUD_EXERCISE_PLANNER`, `Mode: ONLY_IN_CLOUD`, `Model: gemini-2.5-flash`, with attempted prompt bytes.
+  - Tap the Telemetry Pill again to show `Task: CLOUD_EXERCISE_PLANNER`, `Mode: ONLY_IN_CLOUD`, `Model: gemini-3.5-flash`, with attempted prompt bytes.
 - **Voiceover:**
   > "Now, Brain 2 in the cloud ingests only the anonymized mathematical vector—zero private text—and uses Firebase AI Logic with Google Search Grounding to generate a safe 4-day plan. Every movement is cited against authentic American Heart Association and CDC guidelines with live, clickable source chips."
 

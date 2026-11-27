@@ -1,5 +1,6 @@
 package com.example.biobridge
 
+import com.example.biobridge.data.ai.AiModels
 import com.example.biobridge.data.ai.CloudExercisePlannerService
 import com.example.biobridge.data.ai.HybridBioBridgeRouter
 import com.example.biobridge.data.model.MovementConstraintVector
@@ -27,7 +28,7 @@ class CloudInferenceHonestyTest {
             prompt = testPrompt,
             mode = InferenceMode.ONLY_IN_CLOUD,
             taskType = "CLOUD_EXERCISE_PLANNER",
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
             enableGrounding = true,
             isOffline = false
         )
@@ -68,7 +69,7 @@ class CloudInferenceHonestyTest {
 
         val plan = planner.generateGroundedPlan(
             vector = vector,
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
             enableGrounding = true,
             isOffline = false
         )

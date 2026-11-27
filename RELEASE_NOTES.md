@@ -1,7 +1,7 @@
 # BioBridge v1.0.0-preview (#BuildHybridAI Hackathon Release)
 
 ### 🚀 Zero-Leak Health Constraint Firewall & Offline Adaptive Fitness Coach
-Built with **Firebase AI Logic**, **Gemini Nano 4**, and **Cloud Gemini 2.5 Flash**.
+Built with **Firebase AI Logic**, **Gemini Nano 4**, and **Cloud Gemini 3.5 Flash**.
 
 ---
 

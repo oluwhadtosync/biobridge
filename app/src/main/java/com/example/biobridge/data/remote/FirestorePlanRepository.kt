@@ -122,12 +122,4 @@ class FirestorePlanRepository(private val authRepository: AuthRepository) {
                 awaitClose { listener.remove() }
             }
         }
-
-    suspend fun logTelemetry(log: TelemetryLog) {
-        try {
-            userDocRef.collection("telemetryLogs").document(log.id).set(log).await()
-        } catch (e: Exception) {
-            Log.w(tag, "Failed to write telemetry log: ${e.message}")
-        }
-    }
 }

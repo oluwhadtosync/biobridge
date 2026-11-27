@@ -37,7 +37,7 @@ BioBridge is built from the ground up around the official **Firebase AI Logic** 
 - **Firebase App Check:**
   Integrated in `Application.onCreate()` using `PlayIntegrityAppCheckProviderFactory` for release builds and `DebugAppCheckProviderFactory` with configurable debug tokens for development and judge evaluation.
 - **Cloud Firestore & Firebase Remote Config:**
-  Firestore maintains an offline persistent cache for workout plans and anonymized vectors. Remote Config dynamically pushes clinical thresholds (`readiness_scale_down_threshold: 60`, `default_weekly_days: 4`, `cloud_model_name: "gemini-2.5-flash"`).
+  Firestore maintains an offline persistent cache for workout plans and anonymized vectors. Remote Config dynamically pushes clinical thresholds (`readiness_scale_down_threshold: 60`, `default_weekly_days: 4`, `cloud_model_name: "gemini-3.5-flash"`).
 
 ---
 

@@ -1,5 +1,6 @@
 package com.example.biobridge
 
+import com.example.biobridge.data.ai.AiModels
 import com.example.biobridge.data.ai.HybridBioBridgeRouter
 import com.google.firebase.ai.InferenceMode
 import kotlinx.coroutines.runBlocking
@@ -22,7 +23,7 @@ class PreferOnDeviceHybridTest {
             prompt = prompt,
             mode = InferenceMode.PREFER_ON_DEVICE,
             taskType = "COACH_EXPLANATION",
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
             isOffline = true
         )
 
@@ -50,7 +51,7 @@ class PreferOnDeviceHybridTest {
             prompt = prompt,
             mode = InferenceMode.PREFER_ON_DEVICE,
             taskType = "COACH_EXPLANATION",
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
             isOffline = true
         )
 

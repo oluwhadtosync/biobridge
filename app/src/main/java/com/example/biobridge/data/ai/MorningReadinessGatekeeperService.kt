@@ -18,6 +18,20 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
     private val tag = "ReadinessGatekeeper"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
+    fun stripFences(text: String): String {
+        val trimmed = text.trim()
+        val match = Regex("""```(?:json)?\s*([\s\S]*?)\s*```""").find(trimmed)
+        if (match != null) {
+            return match.groupValues[1].trim()
+        }
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1).trim()
+        }
+        return trimmed
+    }
+
     /**
      * Brain 1B — Offline Morning Readiness Gatekeeper (ONLY_ON_DEVICE · Gemini Nano 4)
      * Evaluates daily check-in (sleep, soreness, energy, flare note) completely on-device.
@@ -29,7 +43,7 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         energyLevel: Int,
         flareNote: String,
         threshold: Long = 60L,
-        allowNanoCloudFallback: Boolean = false,
+        cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         isOffline: Boolean = false
     ): DailyCheckIn {
         val prompt = """
@@ -59,15 +73,15 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
             prompt = prompt,
             mode = InferenceMode.ONLY_ON_DEVICE,
             taskType = "DAILY_READINESS_GATEKEEPER",
-            cloudModelName = "gemini-2.5-flash",
+            cloudModelName = cloudModelName,
             enableGrounding = false,
-            allowNanoCloudFallback = allowNanoCloudFallback,
             maxTokens = 256,
             isOffline = isOffline
         )
 
         return try {
-            val root = json.parseToJsonElement(result.text).jsonObject
+            val cleanJson = stripFences(result.text)
+            val root = json.parseToJsonElement(cleanJson).jsonObject
             val score = root["readinessScore"]?.jsonPrimitive?.intOrNull ?: 70
             val isScaledDown = root["isScaledDown"]?.jsonPrimitive?.booleanOrNull ?: (score < threshold)
             val reason = root["scaleReason"]?.jsonPrimitive?.content
@@ -86,7 +100,13 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
                 createdAt = System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(tag, "Readiness evaluation error: ${e.message}")
+            Log.e(tag, "Readiness evaluation error: ${e.message}. Using honest fallback.")
+            router.logParseFailureFallback(
+                taskType = "DAILY_READINESS_GATEKEEPER",
+                prompt = prompt,
+                rawOutput = result.text,
+                error = e.message ?: "JSON parse error"
+            )
             val fallbackScore = (sleepHours * 8f + energyLevel * 4.5f - sorenessLevel * 4f).toInt().coerceIn(20, 95)
             val isScaled = fallbackScore < threshold
             DailyCheckIn(

@@ -6,15 +6,15 @@
     </entry>
     <entry>
         <key>cloud_model_name</key>
-        <value>gemini-2.5-flash</value>
+        <value>gemini-3.5-flash</value>
     </entry>
     <entry>
         <key>enable_search_grounding</key>
         <value>true</value>
     </entry>
     <entry>
-        <key>allow_nano_cloud_fallback</key>
-        <value>false</value>
+        <key>on_device_model_option</key>
+        <value>PREVIEW</value>
     </entry>
     <entry>
         <key>default_weekly_days</key>

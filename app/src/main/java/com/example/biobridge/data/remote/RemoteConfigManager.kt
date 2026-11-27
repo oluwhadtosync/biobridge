@@ -2,6 +2,7 @@ package com.example.biobridge.data.remote
 
 import android.util.Log
 import com.example.biobridge.R
+import com.example.biobridge.data.ai.AiModels
 import com.google.firebase.Firebase
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.remoteConfig
@@ -13,9 +14,9 @@ import kotlinx.coroutines.tasks.await
 
 data class BioBridgeConfigValues(
     val readinessScaleDownThreshold: Long = 60L,
-    val cloudModelName: String = "gemini-2.5-flash",
+    val cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
     val enableSearchGrounding: Boolean = true,
-    val allowNanoCloudFallback: Boolean = false,
+    val onDeviceModelOption: String = "PREVIEW",
     val defaultWeeklyDays: Long = 4L,
     val lastSyncTimestamp: Long = System.currentTimeMillis()
 )
@@ -56,9 +57,9 @@ class RemoteConfigManager {
         val threshold = remoteConfig.getLong("readiness_scale_down_threshold").let {
             if (it <= 0) 60L else it
         }
-        val model = remoteConfig.getString("cloud_model_name").ifBlank { "gemini-2.5-flash" }
+        val model = remoteConfig.getString("cloud_model_name").ifBlank { AiModels.DEFAULT_CLOUD_MODEL }
         val grounding = remoteConfig.getBoolean("enable_search_grounding")
-        val fallback = remoteConfig.getBoolean("allow_nano_cloud_fallback")
+        val modelOption = remoteConfig.getString("on_device_model_option").ifBlank { "PREVIEW" }
         val days = remoteConfig.getLong("default_weekly_days").let {
             if (it <= 0) 4L else it
         }
@@ -67,7 +68,7 @@ class RemoteConfigManager {
             readinessScaleDownThreshold = threshold,
             cloudModelName = model,
             enableSearchGrounding = grounding,
-            allowNanoCloudFallback = fallback,
+            onDeviceModelOption = modelOption,
             defaultWeeklyDays = days,
             lastSyncTimestamp = System.currentTimeMillis()
         )
