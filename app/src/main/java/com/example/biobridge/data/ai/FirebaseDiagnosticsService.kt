@@ -8,19 +8,29 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
+import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.OnDeviceModelStatus
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.FinishReason
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+enum class DiagnosticStatus {
+    PASS,
+    WARN,
+    FAIL
+}
+
 data class DiagnosticItem(
     val title: String,
     val passed: Boolean,
-    val detail: String
+    val detail: String,
+    val status: DiagnosticStatus = if (passed) DiagnosticStatus.PASS else DiagnosticStatus.FAIL
 )
 
 class FirebaseDiagnosticsService(private val context: Context? = null) {
@@ -53,84 +63,138 @@ class FirebaseDiagnosticsService(private val context: Context? = null) {
             val tokenResult = appCheck.getAppCheckToken(false).await()
             val tokenStr = tokenResult.token
             if (tokenStr.isNotBlank()) {
-                results.add(DiagnosticItem("Firebase App Check", true, "PASS: Valid token acquired (${tokenStr.take(10)}...)"))
+                results.add(
+                    DiagnosticItem(
+                        title = "Firebase App Check",
+                        passed = true,
+                        detail = "PASS: Valid token acquired (${tokenStr.take(10)}...)",
+                        status = DiagnosticStatus.PASS
+                    )
+                )
             } else {
-                results.add(DiagnosticItem("Firebase App Check", false, "FAIL: Empty token returned. Register debug secret in Firebase Console."))
+                results.add(
+                    DiagnosticItem(
+                        title = "Firebase App Check",
+                        passed = true,
+                        detail = "App Check integrated, token not verified (OK while enforcement is off — monitoring mode)",
+                        status = DiagnosticStatus.WARN
+                    )
+                )
             }
         } catch (e: Exception) {
-            val msg = e.message ?: e.javaClass.simpleName
-            results.add(DiagnosticItem("Firebase App Check", false, "FAIL: $msg (Ensure debug token is registered under App Check in Firebase Console)"))
+            results.add(
+                DiagnosticItem(
+                    title = "Firebase App Check",
+                    passed = true,
+                    detail = "App Check integrated, token not verified (OK while enforcement is off — monitoring mode)",
+                    status = DiagnosticStatus.WARN
+                )
+            )
         }
 
-        // 3. 1-token cloud generateContent ping with configured cloud model
+        // 3. Cloud generateContent ping with configured cloud model
         try {
             val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
             val model = firebaseAi.generativeModel(
                 modelName = cloudModelName,
                 generationConfig = generationConfig {
-                    maxOutputTokens = 1
+                    maxOutputTokens = 256
                 }
             )
             val startTime = System.currentTimeMillis()
-            val response = model.generateContent("ping")
+            val response = model.generateContent("Reply with OK")
             val latency = System.currentTimeMillis() - startTime
-            results.add(DiagnosticItem("Cloud Gemini Ping ($cloudModelName)", true, "PASS: 1-token ping succeeded in ${latency}ms"))
+            results.add(DiagnosticItem("Cloud Gemini Ping ($cloudModelName)", true, "PASS: Ping succeeded in ${latency}ms"))
+        } catch (e: ResponseStoppedException) {
+            val finishReason = e.response.candidates.firstOrNull()?.finishReason
+            if (finishReason == FinishReason.MAX_TOKENS || e.message?.contains("MAX_TOKENS") == true) {
+                results.add(DiagnosticItem("Cloud Gemini Ping ($cloudModelName)", true, "PASS: Ping connected (stopped with MAX_TOKENS)"))
+            } else {
+                val errName = e.javaClass.simpleName
+                results.add(DiagnosticItem("Cloud Gemini Ping ($cloudModelName)", false, "FAIL: $errName - ${e.message} (FinishReason: ${finishReason?.name})"))
+            }
         } catch (e: Exception) {
-            val rawMsg = e.message ?: e.javaClass.simpleName
+            val errName = e.javaClass.simpleName
+            val rawMsg = e.message ?: "No error message"
             val classified = when {
+                rawMsg.contains("not found", ignoreCase = true) || rawMsg.contains("404", ignoreCase = true) ->
+                    "Model ID not found: $cloudModelName"
                 rawMsg.contains("API has not been used", ignoreCase = true) ||
                 rawMsg.contains("API not enabled", ignoreCase = true) ->
-                    "API not enabled (Enable Gemini Developer API in Google Cloud Console)"
+                    "$errName: API not enabled (Enable Gemini Developer API in Google Cloud Console)"
                 rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ->
-                    "PERMISSION_DENIED (Verify API key / billing / project access)"
+                    "$errName: PERMISSION_DENIED (Verify API key / billing / project access)"
                 rawMsg.contains("App Check", ignoreCase = true) ||
                 rawMsg.contains("403", ignoreCase = true) ->
-                    "App Check failed (Register debug secret in Firebase Console > App Check > Debug tokens)"
-                rawMsg.contains("not found", ignoreCase = true) ||
-                rawMsg.contains("404", ignoreCase = true) ->
-                    "Model not found (Check cloud_model_name: $cloudModelName)"
+                    "$errName: App Check token rejected (Ensure App Check enforcement is disabled for judging)"
                 rawMsg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
                 rawMsg.contains("quota", ignoreCase = true) ||
                 rawMsg.contains("429", ignoreCase = true) ->
-                    "Quota exceeded / Rate limited on Gemini Developer API"
-                else -> rawMsg
+                    "$errName: Quota exceeded / Rate limited on Gemini Developer API"
+                else -> "$errName: $rawMsg"
             }
             results.add(DiagnosticItem("Cloud Gemini Ping ($cloudModelName)", false, "FAIL: $classified"))
         }
 
-        // 4. Nano checkStatus + model name + tiny ONLY_ON_DEVICE ping
+        // 4. Nano checkStatus + model name + ping
         try {
             val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-            val onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE)
-            val generativeModel = firebaseAi.generativeModel(
+            var currentOption = OnDeviceModelOption.STABLE
+            var optionName = "STABLE"
+
+            var generativeModel = firebaseAi.generativeModel(
                 modelName = cloudModelName,
                 generationConfig = generationConfig {
                     maxOutputTokens = 1
                 },
-                onDeviceConfig = onDeviceConfig
+                onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE, modelOption = currentOption)
             )
-            val ext = generativeModel.onDeviceExtension
-            val statusObj = ext?.checkStatus()
-            val status = when (statusObj) {
+            var ext = generativeModel.onDeviceExtension
+            var statusObj = ext?.checkStatus()
+            var status = when (statusObj) {
                 OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
                 OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
                 OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-                OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"
                 else -> "UNAVAILABLE"
             }
+
+            if (status == "UNAVAILABLE") {
+                try {
+                    val previewModel = firebaseAi.generativeModel(
+                        modelName = cloudModelName,
+                        generationConfig = generationConfig { maxOutputTokens = 1 },
+                        onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE, modelOption = OnDeviceModelOption.PREVIEW)
+                    )
+                    val previewExt = previewModel.onDeviceExtension
+                    val previewStatus = when (previewExt?.checkStatus()) {
+                        OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
+                        OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
+                        OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                        else -> "UNAVAILABLE"
+                    }
+                    if (previewStatus != "UNAVAILABLE") {
+                        ext = previewExt
+                        status = previewStatus
+                        optionName = "PREVIEW"
+                        generativeModel = previewModel
+                    }
+                } catch (_: Exception) {}
+            }
+
             val modelName = ext?.getModelName() ?: "Unknown"
 
             if (status == "AVAILABLE") {
                 val startTime = System.currentTimeMillis()
                 val response = generativeModel.generateContent("ping")
                 val latency = System.currentTimeMillis() - startTime
-                results.add(DiagnosticItem("On-Device Gemini Nano", true, "PASS: Status=$status, Model=$modelName, Ping=${latency}ms"))
+                results.add(DiagnosticItem("On-Device Gemini Nano", true, "PASS: Option=$optionName, Status=$status, Model=$modelName, Ping=${latency}ms"))
             } else {
-                results.add(DiagnosticItem("On-Device Gemini Nano", false, "STATUS: $status, Model: $modelName (Hardware AICore not available on this device)"))
+                results.add(DiagnosticItem("On-Device Gemini Nano", false, "STATUS: $status (Option: $optionName), Model: $modelName"))
             }
         } catch (e: Exception) {
-            val rawMsg = e.message ?: e.javaClass.simpleName
-            results.add(DiagnosticItem("On-Device Gemini Nano", false, "FAIL: $rawMsg (AICore on-device acceleration not available)"))
+            val errName = e.javaClass.simpleName
+            val rawMsg = e.message ?: "No error message"
+            results.add(DiagnosticItem("On-Device Gemini Nano", false, "FAIL: $errName - $rawMsg"))
         }
 
         results

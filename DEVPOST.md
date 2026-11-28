@@ -11,7 +11,7 @@ While modern LLMs can synthesize adaptive exercise regimens, people are rightful
 
 We asked: **What if we could physically decouple private medical data from exercise science planning using true Hybrid AI?**
 
-BioBridge was built to solve this dilemma: an on-device privacy firewall running Gemini Nano 4 strips and sanitizes sensitive health records entirely in RAM, producing an anonymized mathematical **Movement Constraint Vector**. Only this anonymized constraint vector is sent to Cloud Gemini 2.5 Flash with Google Search Grounding to formulate evidence-based routines, ensuring zero medical data ever leaves the phone.
+BioBridge was built to solve this dilemma: an on-device privacy firewall running Gemini Nano strips and sanitizes sensitive health records entirely in RAM, producing an anonymized mathematical **Movement Constraint Vector**. Only this anonymized constraint vector is sent to Cloud Gemini 2.0 Flash with Google Search Grounding to formulate evidence-based routines, ensuring zero medical data ever leaves the phone.
 
 ---
 
@@ -19,7 +19,7 @@ BioBridge was built to solve this dilemma: an on-device privacy firewall running
 BioBridge is a native Android application that bridges private clinical constraints with grounded fitness science:
 1. **Brain 1A (PHI Privacy Firewall · `ONLY_ON_DEVICE`):** Scans raw health notes, redacts all medication names and diagnoses, extracts mechanical joint load constraints (`avoidJointLoad: ["deep_knee_flexion"]`, `cardioMode: "steady_state_low_breath_strain"`), and executes an immediate local red-flag circuit breaker if cardiac/respiratory emergencies are detected.
 2. **Brain 1B (Morning Readiness Gatekeeper · `ONLY_ON_DEVICE`):** Computes daily readiness (0–100) based on sleep duration, muscle soreness, and energy offline. If a flare is detected (score < 60), it dynamically scales down today's workout duration by 35% and swaps compound lifts for joint mobility and diaphragmatic breathing—transmitting **0 network bytes**.
-3. **Brain 2 (Grounded Exercise Planner · `ONLY_IN_CLOUD`):** Ingests the anonymized constraint vector and prompts Gemini 2.5 Flash with `Tool.googleSearch()` grounding to assemble a 4-day adaptive routine citing real American Heart Association (AHA) and CDC physical activity guidelines.
+3. **Brain 2 (Grounded Exercise Planner · `ONLY_IN_CLOUD`):** Ingests the anonymized constraint vector and prompts Gemini 2.0 Flash with `Tool.googleSearch()` grounding to assemble a 4-day adaptive routine citing real American Heart Association (AHA) and CDC physical activity guidelines.
 4. **Brain 3 (Coach Explanation · `PREFER_ON_DEVICE`):** A non-PHI feature that summarizes today's routine into a friendly 2-sentence explanation. Using `InferenceMode.PREFER_ON_DEVICE`, it allows the Firebase AI Logic SDK to dynamically execute on-device when Gemini Nano is ready or smoothly route to cloud without user friction.
 5. **Offline Queue & Resilient Continuity:** If Airplane Mode is engaged, scrubbed constraint requests are queued in local SQLite (`pending_plan_queue`) and synced automatically to Cloud Firestore upon reconnection.
 
@@ -28,16 +28,16 @@ BioBridge is a native Android application that bridges private clinical constrai
 ### 🧠 How We Used Firebase AI Logic & Hybrid Architecture
 BioBridge is built from the ground up around the official **Firebase AI Logic** and **Firebase AI On-Device** SDKs (`com.google.firebase:firebase-ai:18.2.0` and `com.google.firebase:firebase-ai-ondevice:16.0.0-beta08`):
 
-- **`ONLY_ON_DEVICE` (AICore / Gemini Nano 4):**
+- **`ONLY_ON_DEVICE` (AICore / Gemini Nano):**
   Used for Brain 1A and Brain 1B. Enforces strict cryptographic and physical isolation of Protected Health Information (PHI). We leverage `GenerativeModel.onDeviceExtension` to monitor real-time AICore readiness, initiate background model downloads when `DOWNLOADABLE`, and expose progress (`DOWNLOADING %`) directly in the UI.
-- **`ONLY_IN_CLOUD` (Cloud Gemini 2.5 Flash + Search Grounding):**
+- **`ONLY_IN_CLOUD` (Cloud Gemini 2.0 Flash + Search Grounding):**
   Used for Brain 2. Leverages `Tool.googleSearch()` to pull verified clinical exercise standards. Grounding citations are extracted from `response.candidates[0].groundingMetadata` and displayed as clickable source chips.
 - **`PREFER_ON_DEVICE` (Dynamic Hybrid Allocation):**
   Used for Brain 3 Coach Insights. Because this task contains 0 PHI (only sanitized movement names), it gives Firebase AI Logic full autonomy to select the best execution target based on device temperature, battery, and AICore availability.
 - **Firebase App Check:**
-  Integrated in `Application.onCreate()` using `PlayIntegrityAppCheckProviderFactory` for release builds and `DebugAppCheckProviderFactory` with configurable debug tokens for development and judge evaluation.
+  App Check is integrated (Play Integrity for release, Debug provider for testing). For judging, enforcement is in monitoring mode so the APK works with zero setup; the backend is protected by per-user rate limits and a budget cap, and enforcement will be enabled after judging.
 - **Cloud Firestore & Firebase Remote Config:**
-  Firestore maintains an offline persistent cache for workout plans and anonymized vectors. Remote Config dynamically pushes clinical thresholds (`readiness_scale_down_threshold: 60`, `default_weekly_days: 4`, `cloud_model_name: "gemini-3.5-flash"`).
+  Firestore maintains an offline persistent cache for workout plans and anonymized vectors. Remote Config dynamically pushes clinical thresholds (`readiness_scale_down_threshold: 60`, `default_weekly_days: 4`, `cloud_model_name: "gemini-2.0-flash"`).
 
 ---
 
@@ -57,7 +57,7 @@ BioBridge delivers **guaranteed zero-leak health privacy without sacrificing cut
 ### 🧗 Challenges We Overcame
 1. **Handling Real-World Gemini Nano Lifecycles:** AICore is not always pre-loaded. We implemented active status listening (`DOWNLOADABLE` -> `DOWNLOADING (%)` -> `AVAILABLE`) with automated download initiation and an honest deterministic fallback rule engine that never fakes model names or inference sources.
 2. **Strict Egress Quarantine:** Ensuring that zero raw clinical words (e.g. drug brand names, diagnostic codes) escape to the cloud. We implemented unit-tested security assertions (`assertStrictlyScrubbed`) that intercept and fail any outbound payload containing raw medical terms.
-3. **App Check Multi-Environment Portability:** Making sure hackathon judges can build from source, run automated CI workflows, and inspect debug APKs without getting blocked by App Check attestation gates.
+3. **App Check Multi-Environment Portability:** Making sure hackathon judges can build from source, run automated CI workflows, and inspect debug APKs without getting blocked by App Check attestation gates. Enforcement is kept in monitoring mode for judging so the app works seamlessly with zero setup.
 
 ---
 

@@ -13,8 +13,8 @@ data class LocalHealthProfile(
 
 @Serializable
 data class PendingPlanQueueItem(
-    val id: String,
-    val constraintVectorJson: String,
+    val id: String = "",
+    val constraintVectorJson: String = "",
     val requestedAt: Long = System.currentTimeMillis(),
     val status: String = "PENDING", // PENDING, PROCESSING, COMPLETED, FAILED
     val retryCount: Int = 0,

@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 data class MovementConstraintVector(
     val redFlagDetected: Boolean = false,
     val redFlagReason: String? = null,
+    val detectionSource: String = "On-device safety rules",
     val intensityCap: String = "LOW_TO_MODERATE",
     val avoidJointLoad: List<String> = emptyList(),
     val cardioMode: String = "steady_state_low_breath_strain",

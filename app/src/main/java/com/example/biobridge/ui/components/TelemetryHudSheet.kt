@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.biobridge.BuildConfig
+import com.example.biobridge.data.ai.DiagnosticStatus
 import com.example.biobridge.data.model.TelemetryLog
 import com.example.biobridge.data.remote.BioBridgeConfigValues
 import com.example.biobridge.ui.theme.AlabasterBg
@@ -60,6 +61,8 @@ import com.example.biobridge.ui.theme.MintBorder
 import com.example.biobridge.ui.theme.MintWash
 import com.example.biobridge.ui.theme.MutedStone
 import com.example.biobridge.ui.theme.PureWhite
+import com.example.biobridge.ui.theme.RoseBorder
+import com.example.biobridge.ui.theme.RoseWash
 import com.example.biobridge.ui.theme.RoyalCobalt
 import com.example.biobridge.ui.theme.SlateBody
 import com.example.biobridge.ui.theme.SkyBorder
@@ -374,9 +377,21 @@ fun TelemetryHudSheet(
                         )
                     } else {
                         diagnosticResults.forEach { item ->
-                            val badgeBg = if (item.passed) MintWash else AmberWash
-                            val badgeBorder = if (item.passed) MintBorder else AmberBorder
-                            val textCol = if (item.passed) ForestEmerald else BurntAmber
+                            val badgeBg = when (item.status) {
+                                DiagnosticStatus.PASS -> MintWash
+                                DiagnosticStatus.WARN -> AmberWash
+                                DiagnosticStatus.FAIL -> RoseWash
+                            }
+                            val badgeBorder = when (item.status) {
+                                DiagnosticStatus.PASS -> MintBorder
+                                DiagnosticStatus.WARN -> AmberBorder
+                                DiagnosticStatus.FAIL -> RoseBorder
+                            }
+                            val textCol = when (item.status) {
+                                DiagnosticStatus.PASS -> ForestEmerald
+                                DiagnosticStatus.WARN -> BurntAmber
+                                DiagnosticStatus.FAIL -> ClinicalCrimson
+                            }
 
                             Column(
                                 modifier = Modifier
@@ -398,7 +413,7 @@ fun TelemetryHudSheet(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (item.passed) "PASS" else "FAIL",
+                                        text = item.status.name,
                                         color = textCol,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold

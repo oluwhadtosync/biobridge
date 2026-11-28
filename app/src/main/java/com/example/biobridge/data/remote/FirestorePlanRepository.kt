@@ -116,8 +116,13 @@ class FirestorePlanRepository(private val authRepository: AuthRepository) {
                             trySend(null)
                             return@addSnapshotListener
                         }
-                        val plan = snapshot?.documents?.firstOrNull()?.toObject(WorkoutPlan::class.java)
-                        trySend(plan)
+                        try {
+                            val plan = snapshot?.documents?.firstOrNull()?.toObject(WorkoutPlan::class.java)
+                            trySend(plan)
+                        } catch (e: Exception) {
+                            Log.e(tag, "Failed to deserialize workout plan from Firestore: ${e.message}", e)
+                            trySend(null)
+                        }
                     }
                 awaitClose { listener.remove() }
             }

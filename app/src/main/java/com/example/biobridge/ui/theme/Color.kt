@@ -18,7 +18,7 @@ val DeepTeal = Color(0xFF0F766E)
 val DeepTealDark = Color(0xFF115E59)
 
 // Semantic Hybrid Badges & Cards (Dark readable text on soft pastel wash)
-// 1. On-Device (Gemini Nano 4)
+// 1. On-Device (Gemini Nano)
 val ForestEmerald = Color(0xFF047857)
 val MintWash = Color(0xFFE6F6EF)
 val MintBorder = Color(0xFFA7F3D0)

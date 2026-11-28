@@ -100,7 +100,8 @@ class BioBridgeViewModel(
                     taskType = "COACH_EXPLANATION",
                     cloudModelName = config.cloudModelName,
                     enableGrounding = false,
-                    isOffline = isOffline.value
+                    isOffline = isOffline.value,
+                    fallbackInput = "${day.dayName} intensity:${day.intensity} duration:${day.adaptedDurationMinutes}m"
                 )
                 _coachExplanation.value = result.text.trim()
             } catch (e: Exception) {
@@ -195,9 +196,7 @@ class BioBridgeViewModel(
 
     fun onHealthNotesChanged(newText: String) {
         // Immediate clean state transition: clear stale red-flag alert whenever notes change
-        if (_activeVector.value?.redFlagDetected == true) {
-            _activeVector.value = null
-        }
+        _activeVector.value = null
     }
 
     fun applyJudgePreset(preset: JudgePreset) {
@@ -248,7 +247,7 @@ class BioBridgeViewModel(
 
                 val config = app.remoteConfigManager.configState.value
 
-                // 1. Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano 4)
+                // 1. Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano)
                 val vector = app.privacyFirewallService.scrubAndExtractConstraints(
                     rawHealthText = rawText,
                     cloudModelName = config.cloudModelName,

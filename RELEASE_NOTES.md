@@ -1,7 +1,7 @@
 # BioBridge v1.0.0-preview (#BuildHybridAI Hackathon Release)
 
 ### 🚀 Zero-Leak Health Constraint Firewall & Offline Adaptive Fitness Coach
-Built with **Firebase AI Logic**, **Gemini Nano 4**, and **Cloud Gemini 3.5 Flash**.
+Built with **Firebase AI Logic**, **Gemini Nano**, and **Cloud Gemini 2.0 Flash**.
 
 ---
 
@@ -20,12 +20,12 @@ adb install -r app-debug.apk
 ---
 
 ### 🛡️ App Check Notes for Hackathon Judges
-- **Zero-Setup Cloud & On-Device Verification:**
-  The pre-built release APK is built with a `FIREBASE_APPCHECK_DEBUG_SECRET` (from `local.properties`) that is **already registered in the author's Firebase console**, so cloud features work out of the box with zero setup.
+- **Zero-Setup Cloud & On-Device Verification (Monitoring Mode):**
+  App Check is integrated (Play Integrity for release, Debug provider for testing). For judging, enforcement is in monitoring mode so the APK works with zero setup; the backend is protected by per-user rate limits and a budget cap, and enforcement will be enabled after judging.
 - **On-Device Inference (Brain 1A, Brain 1B, Red-Flag Circuit Breaker):**
   Functions 100% offline directly on device silicon or via local rule fallback. **Requires ZERO App Check setup and zero network connection.**
-- **Building From Source (Your Own Firebase Project):**
-  If compiling from source with your own Firebase project, inspect logcat for the debug secret generated on device (`adb logcat -s StorageUtil`) and add that UUID under **Firebase Console > App Check > Apps > `com.example.biobridge.preview` > Debug tokens**.
+- **Build with your own Firebase project (optional enforcement):**
+  If compiling from source with your own Firebase project and you choose to enable enforcement, inspect logcat for the debug secret generated on device (`adb logcat -s StorageUtil`) and add that UUID under **Firebase Console > App Check > Apps > `com.example.biobridge.preview` > Debug tokens** (or set `FIREBASE_APPCHECK_DEBUG_SECRET` in `local.properties`).
 
 ---
 

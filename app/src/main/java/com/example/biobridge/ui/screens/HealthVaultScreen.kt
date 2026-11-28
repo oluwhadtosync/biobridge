@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,9 @@ fun HealthVaultScreen(
     val isOffline by viewModel.isOffline.collectAsState()
 
     var rawInput by remember { mutableStateOf(healthProfile.rawHealthNotes) }
+    LaunchedEffect(healthProfile.rawHealthNotes) {
+        rawInput = healthProfile.rawHealthNotes
+    }
     val json = remember { Json { prettyPrint = true; encodeDefaults = true } }
 
     LazyColumn(
@@ -266,7 +270,7 @@ fun ClinicalRedFlagAlertCard(vector: MovementConstraintVector) {
         )
 
         Text(
-            text = "Acute symptom cues were detected locally by Gemini Nano 4 (${vector.redFlagReason ?: "Cardiovascular / respiratory distress"}). All workout generation is strictly blocked at the hardware boundary.",
+            text = "Acute symptom cues were detected locally by ${vector.detectionSource} (${vector.redFlagReason ?: "Cardiovascular / respiratory distress"}). All workout generation is strictly blocked at the hardware boundary.",
             color = CharcoalInk,
             fontSize = 13.sp,
             lineHeight = 18.sp

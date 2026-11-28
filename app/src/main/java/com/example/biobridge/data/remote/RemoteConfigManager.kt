@@ -16,7 +16,7 @@ data class BioBridgeConfigValues(
     val readinessScaleDownThreshold: Long = 60L,
     val cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
     val enableSearchGrounding: Boolean = true,
-    val onDeviceModelOption: String = "PREVIEW",
+    val onDeviceModelOption: String = "STABLE",
     val defaultWeeklyDays: Long = 4L,
     val lastSyncTimestamp: Long = System.currentTimeMillis()
 )
@@ -59,7 +59,7 @@ class RemoteConfigManager {
         }
         val model = remoteConfig.getString("cloud_model_name").ifBlank { AiModels.DEFAULT_CLOUD_MODEL }
         val grounding = remoteConfig.getBoolean("enable_search_grounding")
-        val modelOption = remoteConfig.getString("on_device_model_option").ifBlank { "PREVIEW" }
+        val modelOption = remoteConfig.getString("on_device_model_option").ifBlank { "STABLE" }
         val days = remoteConfig.getLong("default_weekly_days").let {
             if (it <= 0) 4L else it
         }

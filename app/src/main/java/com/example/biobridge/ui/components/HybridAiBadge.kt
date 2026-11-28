@@ -52,7 +52,7 @@ fun HybridAiBadge(
             MintWash,
             ForestEmerald,
             MintBorder,
-            "ON_DEVICE · Nano 4"
+            "ON_DEVICE · Gemini Nano"
         )
         BadgeType.IN_CLOUD_GEMINI -> BadgeStyle(
             SkyWash,

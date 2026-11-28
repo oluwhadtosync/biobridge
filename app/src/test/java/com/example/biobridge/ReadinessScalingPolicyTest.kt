@@ -151,4 +151,42 @@ class ReadinessScalingPolicyTest {
         val prose = "Here is the response: {\"readinessScore\": 50, \"isScaledDown\": true} Hope this helps!"
         assertEquals("{\"readinessScore\": 50, \"isScaledDown\": true}", gatekeeper.stripFences(prose))
     }
+
+    @Test
+    fun testReadinessHighRecoveryEndToEndInFallback() = runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        // readiness(8h, soreness 1, energy 9, flare "") -> score >= 90, not scaled down
+        val checkIn = gatekeeper.evaluateDailyReadiness(
+            sleepHours = 8.0f,
+            sorenessLevel = 1,
+            energyLevel = 9,
+            flareNote = "",
+            threshold = 60L,
+            isOffline = true
+        )
+
+        assertTrue("Optimal checkin must produce score >= 90 (was ${checkIn.readinessScore})", checkIn.readinessScore >= 90)
+        assertFalse("Optimal checkin must not be scaled down", checkIn.isScaledDown)
+    }
+
+    @Test
+    fun testReadinessLowRecoveryWithStiffnessEndToEndInFallback() = runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val gatekeeper = MorningReadinessGatekeeperService(router)
+
+        // readiness(4h, soreness 8, energy 3, flare "stiffness") -> scaled down
+        val checkIn = gatekeeper.evaluateDailyReadiness(
+            sleepHours = 4.0f,
+            sorenessLevel = 8,
+            energyLevel = 3,
+            flareNote = "stiffness",
+            threshold = 60L,
+            isOffline = true
+        )
+
+        assertTrue("Fatigued checkin must be scaled down", checkIn.isScaledDown)
+        assertTrue("Fatigued checkin score must be below 60 threshold (was ${checkIn.readinessScore})", checkIn.readinessScore < 60)
+    }
 }

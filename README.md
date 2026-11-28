@@ -4,7 +4,7 @@
 
 > **#BuildHybridAI 2026 Hackathon Project**  
 > Native Android (Kotlin + Jetpack Compose + Material 3)  
-> Powered by **Firebase AI Logic**, **Gemini Nano 4**, **Cloud Gemini 3.5 Flash**, **Firebase App Check**, and **Cloud Firestore**.
+> Powered by **Firebase AI Logic**, **Gemini Nano**, **Cloud Gemini 2.0 Flash**, **Firebase App Check**, and **Cloud Firestore**.
 
 BioBridge is a privacy-first movement adaptation engine built for individuals managing sensitive health conditions (hypertension, asthma, joint rehabilitation, chronic fatigue) who refuse to upload their unredacted medical details to third-party cloud LLMs.
 
@@ -28,13 +28,13 @@ flowchart TD
         UserHealthNotes["User Health Context\n(Asthma, Lisinopril, Left Knee Click, 5h Sleep)"]
         VaultDB[("Local SQLite Vault\n(local_health_profiles)")]
         
-        Brain1A["Brain 1A: PHI Privacy Firewall\n(ONLY_ON_DEVICE · Gemini Nano 4)"]
+        Brain1A["Brain 1A: PHI Privacy Firewall\n(ONLY_ON_DEVICE · Gemini Nano)"]
         CircuitBreaker{"Clinical Red-Flag\nCircuit Breaker"}
         RestSafetyCard["Rest & Consult a Clinician\n(0 Bytes Sent · Cloud Blocked)"]
         ScrubbedVector["Scrubbed Movement Constraint Vector\n(intensityCap, avoidJointLoad, cardioMode)"]
         
         MorningCheckIn["Morning Check-In\n(Sleep, Soreness, Energy, Flare)"]
-        Brain1B["Brain 1B: Morning Readiness Gatekeeper\n(ONLY_ON_DEVICE · Gemini Nano 4)"]
+        Brain1B["Brain 1B: Morning Readiness Gatekeeper\n(ONLY_ON_DEVICE · Gemini Nano)"]
         ReadinessScore["Readiness Score (0-100)\n& Dynamic Workout Scaling"]
 
         Brain3["Brain 3: Coach Explanation\n(PREFER_ON_DEVICE · Dynamic Selection)"]
@@ -42,7 +42,7 @@ flowchart TD
 
     subgraph CloudBoundary ["☁️ CLOUD BACKEND (Firebase & Google AI)"]
         AppCheckGate["Firebase App Check\n(Play Integrity / Debug Provider)"]
-        CloudPlanner["Brain 2: Grounded Exercise Planner\n(ONLY_IN_CLOUD · Gemini 3.5 Flash)"]
+        CloudPlanner["Brain 2: Grounded Exercise Planner\n(ONLY_IN_CLOUD · Gemini 2.0 Flash)"]
         GoogleSearchTool["Google Search Grounding Tool\nTool.googleSearch()"]
         FirestoreDB[("Cloud Firestore\n(users/{uid}/workoutPlans)")]
     end
@@ -72,10 +72,10 @@ flowchart TD
 
 | Brain Component | Inference Target | Model | Responsibility |
 |---|---|---|---|
-| **Brain 1A: PHI Privacy Firewall** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Scans raw health notes, strips all drug names & diagnoses, derives joint load constraints, and executes clinical red-flag circuit breaker. |
-| **Brain 1B: Morning Readiness Gatekeeper** | `ONLY_ON_DEVICE` | Gemini Nano 4 (AICore) · *Local Rule Fallback if AICore absent* | Evaluates daily sleep, soreness, and energy offline; dynamically scales down workout duration & swaps compound lifts for joint mobility. |
-| **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 3.5 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 4-day adaptive routine citing AHA, CDC, and APTA guidelines. |
-| **Brain 3: Adaptive Coach Explanation** | `PREFER_ON_DEVICE` | Gemini Nano 4 or Gemini 3.5 Flash (SDK Selected) | Synthesizes a friendly 2-sentence explanation of today's routine using only sanitized movement names and duration. |
+| **Brain 1A: PHI Privacy Firewall** | `ONLY_ON_DEVICE` | Gemini Nano (AICore) · *Local Rule Fallback if AICore absent* | Scans raw health notes, strips all drug names & diagnoses, derives joint load constraints, and executes clinical red-flag circuit breaker. |
+| **Brain 1B: Morning Readiness Gatekeeper** | `ONLY_ON_DEVICE` | Gemini Nano (AICore) · *Local Rule Fallback if AICore absent* | Evaluates daily sleep, soreness, and energy offline; dynamically scales down workout duration & swaps compound lifts for joint mobility. |
+| **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 2.0 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 4-day adaptive routine citing AHA, CDC, and APTA guidelines. |
+| **Brain 3: Adaptive Coach Explanation** | `PREFER_ON_DEVICE` | Gemini Nano or Gemini 2.0 Flash (SDK Selected) | Synthesizes a friendly 2-sentence explanation of today's routine using only sanitized movement names and duration. |
 
 ### Why Pinned Modes Differ Across Tasks
 - **Why Brain 1A & 1B are `ONLY_ON_DEVICE`:** Raw medical data (medication names, acute flare symptoms, clinical histories) carries strict regulatory (HIPAA/GDPR) and personal privacy constraints. Sending raw medical context to a cloud LLM creates irreversible data liability. BioBridge guarantees **0 bytes egress** for all PHI processing.
@@ -106,11 +106,11 @@ On-device inference runs directly on device silicon via **Android AICore**.
 ## 🔍 Honest AI Telemetry & Judge Transparency
 
 Hackathon integrity is paramount. In execution environments without native Google Play services AICore (such as ARM64 Linux PRoot, standard emulators, or devices without Gemini Nano system binaries):
-1. **Never Falsify Inference:** BioBridge never deceptively reports `Gemini Nano 4 (AICore)` when running a fallback.
+1. **Never Falsify Inference:** BioBridge never deceptively reports `Gemini Nano (AICore)` when running a fallback.
 2. **Clear Source Differentiation:**
-   - **`ON_DEVICE`**: Active when `GenerativeModel.onDeviceExtension` confirms AICore readiness. Model: `Gemini Nano 4 (AICore)`.
+   - **`ON_DEVICE`**: Active when `GenerativeModel.onDeviceExtension` confirms AICore readiness. Model: `Gemini Nano (<name>) via AICore`.
    - **`LOCAL_FALLBACK`**: Active when AICore is unavailable. Model: `Local Rule Fallback (No AICore)`. Transparently logged in the Telemetry HUD with exact latency in milliseconds.
-   - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 3.5 Flash`.
+   - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 2.0 Flash`.
    - **`CLOUD_FAILED_TEMPLATE`**: Active if cloud call fails or Gemini endpoint is unavailable. Model: `Offline Template (Cloud call failed)`. Egress bytes attempted are recorded honestly, cloud inference count is NOT incremented, and no fabricated citations are ever attached. Plan is flagged with `isTemplateFallback = true`.
 3. **Telemetry HUD:** Judges can tap `⚡ X | ☁️ Y` at any time to inspect live AICore status, download progress, App Check attestation, Remote Config parameters, and the rolling inference stream.
 
@@ -125,10 +125,10 @@ BioBridge enforces App Check attestation in `BioBridgeApp.onCreate()`:
 ### Installing Pre-Built APK (GitHub Release)
 1. Download `app-debug.apk` from the GitHub Release assets.
 2. Install via ADB: `adb install -r app-debug.apk`
-3. **Zero-Setup Cloud & On-Device Verification:**
-   - **Zero Setup Required:** The pre-built release APK is compiled with a pre-configured `FIREBASE_APPCHECK_DEBUG_SECRET` (injected via `local.properties`) that is **already registered in the author's Firebase console**. Both on-device features and cloud Gemini planning work out of the box with zero configuration!
+3. **Zero-Setup Evaluation (Monitoring Mode):**
+   - **Zero Setup Required:** App Check is integrated (Play Integrity for release, Debug provider for testing). For judging, enforcement is in monitoring mode so the APK works with zero setup; the backend is protected by per-user rate limits and a budget cap, and enforcement will be enabled after judging.
    - **On-Device tasks (Brain 1A, Brain 1B, Circuit Breaker):** Run 100% locally on device silicon (or rule-based fallback if no AICore) and require no network or App Check tokens.
-   - **Cloud Gemini tasks (Brain 2 & Coach Insight):** Attest automatically to Firebase App Check using the pre-registered debug secret.
+   - **Cloud Gemini tasks (Brain 2 & Coach Insight):** Ready out of the box with zero token configuration.
 
 ### Building From Source (With Your Own Firebase Project)
 1. **Clone the repository:**
@@ -145,16 +145,18 @@ BioBridge enforces App Check attestation in `BioBridgeApp.onCreate()`:
      - **Authentication:** Enable Anonymous (Guest Mode), Email/Password, and Google.
      - **Cloud Firestore:** Create database in test/production mode with `firestore.rules`.
      - **Remote Config:** Activate standard defaults (`app/src/main/res/xml/remote_config_defaults.xml`).
-3. *(Optional)* Set a fixed App Check token in `local.properties`:
-   ```properties
-   FIREBASE_APPCHECK_DEBUG_SECRET=YOUR_DEBUG_TOKEN_UUID
-   ```
-   If connecting to your own Firebase project, search logcat for the debug secret generated on device:
-   ```bash
-   adb logcat -s StorageUtil
-   # D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
-   ```
-   and paste that UUID in **Firebase Console** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens** > **Add debug token**.
+3. **Build with your own Firebase project (optional enforcement):**
+   *(Optional)* App Check enforcement is disabled by default for judging. If you wish to enable enforcement on your own Firebase project:
+   - Set a fixed App Check token in `local.properties`:
+     ```properties
+     FIREBASE_APPCHECK_DEBUG_SECRET=YOUR_DEBUG_TOKEN_UUID
+     ```
+   - Alternatively, search logcat for the debug secret generated on device:
+     ```bash
+     adb logcat -s StorageUtil
+     # D/StorageUtil: Enter this debug secret into the allow list in Firebase Console: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+     ```
+     and paste that UUID in **Firebase Console** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens** > **Add debug token**.
 4. **Build & Test:**
    ```bash
    ./gradlew testDebugUnitTest
@@ -168,19 +170,19 @@ To verify that your Firebase backend is fully operational:
    - In [Firebase Console](https://console.firebase.google.com/) > **Build** > **Firebase AI Logic**, click **Get started**.
    - Select the **Gemini Developer API** provider (enables generous free tier and Google Search grounding).
 2. **Firebase App Check:**
-   - Go to **Build** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens**.
-   - Register the App Check debug token generated by the app (or provide `FIREBASE_APPCHECK_DEBUG_SECRET` in `local.properties`).
+   - App Check is integrated (Play Integrity for release, Debug provider for testing). For judging, enforcement is in monitoring mode so the APK works with zero setup; the backend is protected by per-user rate limits and a budget cap, and enforcement will be enabled after judging.
+   - Under "Build with your own Firebase project (optional enforcement)": optionally register your debug token under **Build** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens**.
 3. **Firebase Remote Config:**
-   - Publish `cloud_model_name` with value `gemini-3.5-flash` (or current GA model).
-   - Publish `on_device_model_option` with value `PREVIEW`.
+   - Publish `cloud_model_name` with value `gemini-2.0-flash` (or current GA model).
+   - Publish `on_device_model_option` with value `STABLE`.
    - Publish `enable_search_grounding` with value `true`.
 
 #### Interpreting In-App Diagnostics ("Run Diagnostics" Button in Telemetry HUD):
 - **`Firebase Core: FAIL`**: `FirebaseApp` was not initialized or `projectId` is missing. Ensure `google-services.json` is in `app/`.
-- **`Firebase App Check: FAIL`**: App Check token exchange failed. The device's debug token is not registered under `com.example.biobridge.preview` in Firebase Console.
+- **`Firebase App Check: WARN`**: `App Check integrated, token not verified (OK while enforcement is off — monitoring mode)`. Does not block cloud AI or Firestore calls.
 - **`Cloud Gemini Ping: FAIL - API not enabled`**: The Gemini Developer API has not been enabled for this Google Cloud project. Enable it in Google Cloud Console.
 - **`Cloud Gemini Ping: FAIL - PERMISSION_DENIED`**: The API key is restricted or lacks permissions for the Generative Language API.
-- **`Cloud Gemini Ping: FAIL - App Check failed`**: Requests to Cloud Gemini require a valid App Check attestation token.
+- **`Cloud Gemini Ping: FAIL - App Check token rejected`**: Requests to Cloud Gemini require a valid App Check attestation token when enforcement is active.
 - **`Cloud Gemini Ping: FAIL - Model not found`**: The model configured in `cloud_model_name` does not exist or has been retired.
 - **`Cloud Gemini Ping: FAIL - Quota exceeded`**: The free tier limit (5,000 queries/month) has been reached.
 - **`On-Device Gemini Nano: STATUS UNAVAILABLE`**: Hardware AICore is absent on this device/emulator. BioBridge automatically and safely uses `LOCAL_FALLBACK` (deterministic safety rules) without leaking data or faking inference.
@@ -234,4 +236,4 @@ Judges can verify all hybrid capabilities in minutes using the pre-configured qu
 1. **Gemini Nano Device Availability:** On-device hardware acceleration requires Android AICore support on compatible Pixel 8/9 or Galaxy S24 devices. On devices without AICore, the app automatically and transparently engages `LOCAL_FALLBACK` (deterministic safety rules) without ever falsifying inference source.
 2. **Offline Template Fallback:** When the device is offline or the Gemini Cloud endpoint is unreachable, Brain 2 renders a structured offline template labeled `CLOUD_FAILED_TEMPLATE` and clearly denotes that no real-time grounding citations were returned.
 3. **Safety Engine Scope:** The regex/local rule red-flag circuit breaker is an engineering guardrail designed to block non-viable fitness planning; it is not a medical diagnostic engine.
-4. **Evaluation App Check Secret Lifecycle:** The pre-configured App Check debug secret packaged into the hackathon preview APK will be revoked after the judging window closes.
+4. **App Check Monitoring Mode:** During the hackathon judging window, App Check enforcement remains in monitoring mode (un-enforced) so evaluators can install the APK and test cloud planning with zero setup.

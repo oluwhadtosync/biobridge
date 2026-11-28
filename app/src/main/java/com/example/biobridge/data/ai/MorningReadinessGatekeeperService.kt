@@ -33,7 +33,7 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
     }
 
     /**
-     * Brain 1B — Offline Morning Readiness Gatekeeper (ONLY_ON_DEVICE · Gemini Nano 4)
+     * Brain 1B — Offline Morning Readiness Gatekeeper (ONLY_ON_DEVICE · Gemini Nano)
      * Evaluates daily check-in (sleep, soreness, energy, flare note) completely on-device.
      * Computes readiness score (0-100) and dynamically adapts today's workout.
      */
@@ -47,7 +47,7 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         isOffline: Boolean = false
     ): DailyCheckIn {
         val prompt = """
-        You are the Morning Readiness Gatekeeper (Gemini Nano 4).
+        You are the Morning Readiness Gatekeeper (Gemini Nano).
         Evaluate morning athlete check-in locally on-device:
         - Sleep: $sleepHours hours
         - Soreness: $sorenessLevel / 10
@@ -69,6 +69,8 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         }
         """.trimIndent()
 
+        val fallbackData = "sleep=$sleepHours;soreness=$sorenessLevel;energy=$energyLevel;flare=$flareNote"
+
         val result = router.executeInference(
             prompt = prompt,
             mode = InferenceMode.ONLY_ON_DEVICE,
@@ -76,7 +78,8 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
             cloudModelName = cloudModelName,
             enableGrounding = false,
             maxTokens = 256,
-            isOffline = isOffline
+            isOffline = isOffline,
+            fallbackInput = fallbackData
         )
 
         return try {
@@ -107,7 +110,11 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
                 rawOutput = result.text,
                 error = e.message ?: "JSON parse error"
             )
-            val fallbackScore = (sleepHours * 8f + energyLevel * 4.5f - sorenessLevel * 4f).toInt().coerceIn(20, 95)
+            val fallbackScore = (sleepHours * 8f + energyLevel * 4.5f - sorenessLevel * 4f).toInt().let { base ->
+                if (flareNote.isNotBlank() && (flareNote.contains("stiffness", ignoreCase = true) || flareNote.contains("fatigue", ignoreCase = true) || flareNote.contains("flare", ignoreCase = true))) {
+                    base - 18
+                } else base
+            }.coerceIn(15, 98)
             val isScaled = fallbackScore < threshold
             DailyCheckIn(
                 id = UUID.randomUUID().toString(),

@@ -31,7 +31,7 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
     }
 
     /**
-     * Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano 4)
+     * Brain 1A — On-Device PHI Privacy Firewall (ONLY_ON_DEVICE · Gemini Nano)
      * Strictly runs locally on the phone's hardware.
      * Evaluates acute red-flag symptoms (chest pain, dizziness, dyspnea) via circuit breaker.
      * Transforms raw medical/symptom notes into an anonymized MovementConstraintVector.
@@ -42,7 +42,7 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
         isOffline: Boolean = false
     ): MovementConstraintVector {
         val prompt = """
-        You are the On-Device PHI Privacy Firewall (Gemini Nano 4).
+        You are the On-Device PHI Privacy Firewall (Gemini Nano).
         Analyze the following private medical and health context strictly locally on the user's phone.
         
         Input Context: "$rawHealthText"
@@ -84,7 +84,8 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             cloudModelName = cloudModelName,
             enableGrounding = false,
             maxTokens = 512,
-            isOffline = isOffline
+            isOffline = isOffline,
+            fallbackInput = rawHealthText
         )
 
         // Defense in depth: ALWAYS run local regex red-flag detector on raw text
@@ -103,6 +104,13 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
                 nanoRedFlag && regexRedFlag -> listOfNotNull(nanoReason, regexCheck.second).joinToString("; ")
                 regexRedFlag -> regexCheck.second
                 else -> nanoReason
+            }
+
+            val detectionSource = when {
+                finalRedFlag && nanoRedFlag && result.inferenceSource == "ON_DEVICE" -> result.modelName
+                finalRedFlag -> "On-device safety rules"
+                result.inferenceSource == "ON_DEVICE" -> result.modelName
+                else -> "On-device safety rules"
             }
 
             val intensity = if (finalRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE")
@@ -124,6 +132,7 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             MovementConstraintVector(
                 redFlagDetected = finalRedFlag,
                 redFlagReason = finalReason,
+                detectionSource = detectionSource,
                 intensityCap = intensity,
                 avoidJointLoad = avoids,
                 cardioMode = cardio,
@@ -154,6 +163,7 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             MovementConstraintVector(
                 redFlagDetected = combinedRedFlag,
                 redFlagReason = if (combinedRedFlag) (root["redFlagReason"]?.jsonPrimitive?.content ?: regexCheck.second) else null,
+                detectionSource = "On-device safety rules",
                 intensityCap = if (combinedRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE"),
                 avoidJointLoad = if (combinedRedFlag) {
                     listOf("all_strenuous_load", "high_impact", "cardiovascular_strain")

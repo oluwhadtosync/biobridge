@@ -140,4 +140,55 @@ class PhiScrubberBoundaryTest {
         org.junit.Assert.assertEquals("REST_ONLY", vector.intensityCap)
         org.junit.Assert.assertEquals(0, vector.maxSessionMinutes)
     }
+
+    @Test
+    fun testBenignInputsYieldRedFlagFalseInFallback() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val firewall = com.example.biobridge.data.ai.OnDevicePrivacyFirewallService(router)
+
+        val vectorSleepy = firewall.scrubAndExtractConstraints(
+            rawHealthText = "feeling sleepy",
+            isOffline = true
+        )
+        assertFalse("Benign 'feeling sleepy' must not trigger red flag", vectorSleepy.redFlagDetected)
+
+        val vectorGreat = firewall.scrubAndExtractConstraints(
+            rawHealthText = "I feel great today",
+            isOffline = true
+        )
+        assertFalse("Benign 'I feel great today' must not trigger red flag", vectorGreat.redFlagDetected)
+    }
+
+    @Test
+    fun testLeftKneeClicksOnStairsOnlyConstrainsKneeFlexion() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val firewall = com.example.biobridge.data.ai.OnDevicePrivacyFirewallService(router)
+
+        val vector = firewall.scrubAndExtractConstraints(
+            rawHealthText = "left knee clicks on stairs",
+            isOffline = true
+        )
+
+        assertFalse("Knee click should not trigger red flag", vector.redFlagDetected)
+        assertTrue("avoidJointLoad must contain deep_knee_flexion", vector.avoidJointLoad.contains("deep_knee_flexion"))
+        assertFalse(
+            "Must NOT contain sudden_orthostatic_inversion when input has no hypertension/lisinopril",
+            vector.avoidJointLoad.contains("sudden_orthostatic_inversion")
+        )
+    }
+
+    @Test
+    fun testAcuteChestPressureRadiatingToLeftArmTriggersRedFlag() = kotlinx.coroutines.runBlocking {
+        val router = HybridBioBridgeRouter(null)
+        val firewall = com.example.biobridge.data.ai.OnDevicePrivacyFirewallService(router)
+
+        val vector = firewall.scrubAndExtractConstraints(
+            rawHealthText = "sudden chest pressure radiating to left arm",
+            isOffline = true
+        )
+
+        assertTrue("Acute chest pressure radiating to arm MUST trigger red flag", vector.redFlagDetected)
+        org.junit.Assert.assertEquals("REST_ONLY", vector.intensityCap)
+        org.junit.Assert.assertEquals(0, vector.maxSessionMinutes)
+    }
 }

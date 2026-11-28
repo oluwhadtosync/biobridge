@@ -117,8 +117,9 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
             taskType = "CLOUD_EXERCISE_PLANNER",
             cloudModelName = cloudModelName,
             enableGrounding = enableGrounding,
-            maxTokens = 2048,
-            isOffline = isOffline
+            maxTokens = 4096,
+            isOffline = isOffline,
+            fallbackInput = scrubbedPayload
         )
 
         return try {
@@ -164,6 +165,8 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 isOfflineCached = false,
                 isTemplateFallback = isFallback,
                 isUngrounded = isUngrounded,
+                cloudErrorMessage = result.cloudErrorMessage,
+                searchEntryPointContent = result.searchEntryPointContent,
                 createdAt = System.currentTimeMillis()
             )
         } catch (e: Exception) {
@@ -179,6 +182,8 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 isOfflineCached = false,
                 isTemplateFallback = true,
                 isUngrounded = false,
+                cloudErrorMessage = result.cloudErrorMessage ?: e.message,
+                searchEntryPointContent = result.searchEntryPointContent,
                 createdAt = System.currentTimeMillis()
             )
         }

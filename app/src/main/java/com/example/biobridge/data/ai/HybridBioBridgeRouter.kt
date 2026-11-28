@@ -16,6 +16,7 @@ import com.google.firebase.ai.OnDeviceModelStatus
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.FirebaseAIOnDeviceNotAvailableException
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CoroutineScope
@@ -32,13 +33,15 @@ import java.util.UUID
 
 data class AiExecutionResult(
     val text: String,
-    val inferenceSource: String, // "ON_DEVICE", "LOCAL_FALLBACK", "IN_CLOUD"
+    val inferenceSource: String, // "ON_DEVICE", "LOCAL_FALLBACK", "IN_CLOUD", "CLOUD_FAILED_TEMPLATE"
     val latencyMs: Long,
     val requestedMode: String,
     val modelName: String,
     val bytesSentToCloud: Long,
     val isHardwareAccelerated: Boolean,
-    val groundingSources: List<GroundingSource> = emptyList()
+    val groundingSources: List<GroundingSource> = emptyList(),
+    val cloudErrorMessage: String? = null,
+    val searchEntryPointContent: String? = null
 )
 
 class HybridBioBridgeRouter(private val context: Context? = null) {
@@ -65,13 +68,16 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
     private val _nanoModelName = MutableStateFlow<String?>(null)
     val nanoModelName: StateFlow<String?> = _nanoModelName.asStateFlow()
 
-    var onDeviceModelOptionString: String = "PREVIEW"
+    var onDeviceModelOptionString: String = "STABLE"
+
+    private val _effectiveOnDeviceOption = MutableStateFlow("STABLE")
+    val effectiveOnDeviceOption: StateFlow<String> = _effectiveOnDeviceOption.asStateFlow()
 
     fun getOnDeviceModelOption(): OnDeviceModelOption {
         return when (onDeviceModelOptionString.uppercase()) {
-            "STABLE" -> OnDeviceModelOption.STABLE
+            "PREVIEW" -> OnDeviceModelOption.PREVIEW
             "PREVIEW_FAST" -> OnDeviceModelOption.PREVIEW_FAST
-            else -> OnDeviceModelOption.PREVIEW
+            else -> OnDeviceModelOption.STABLE
         }
     }
 
@@ -80,21 +86,76 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         return if (!raw.isNullOrBlank()) "Gemini Nano ($raw) via AICore" else "Gemini Nano via AICore"
     }
 
+    fun stripFences(text: String): String {
+        val trimmed = text.trim()
+        val match = Regex("""```(?:json)?\s*([\s\S]*?)\s*```""").find(trimmed)
+        if (match != null) {
+            return match.groupValues[1].trim()
+        }
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1).trim()
+        }
+        return trimmed
+    }
+
     private val routerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var downloadJob: Job? = null
 
     suspend fun checkOnDeviceModelReadiness(): String = withContext(Dispatchers.IO) {
+        val configuredOption = getOnDeviceModelOption()
+        var currentOption = configuredOption
+        _effectiveOnDeviceOption.value = onDeviceModelOptionString.uppercase()
+
         try {
             val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-            val onDeviceConfig = OnDeviceConfig(
-                mode = InferenceMode.PREFER_ON_DEVICE,
-                modelOption = getOnDeviceModelOption()
-            )
-            val generativeModel = firebaseAi.generativeModel(
+            var generativeModel = firebaseAi.generativeModel(
                 modelName = AiModels.DEFAULT_CLOUD_MODEL,
-                onDeviceConfig = onDeviceConfig
+                onDeviceConfig = OnDeviceConfig(
+                    mode = InferenceMode.PREFER_ON_DEVICE,
+                    modelOption = currentOption
+                )
             )
-            val ext = generativeModel.onDeviceExtension
+            var ext = generativeModel.onDeviceExtension
+            var status = ext?.checkStatus()
+            var statusStr = when (status) {
+                OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
+                OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
+                OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                else -> "UNAVAILABLE"
+            }
+
+            // If PREVIEW is configured and checkStatus() returns UNAVAILABLE, retry with STABLE automatically
+            if (statusStr == "UNAVAILABLE" && configuredOption != OnDeviceModelOption.STABLE) {
+                try {
+                    val stableModel = firebaseAi.generativeModel(
+                        modelName = AiModels.DEFAULT_CLOUD_MODEL,
+                        onDeviceConfig = OnDeviceConfig(
+                            mode = InferenceMode.PREFER_ON_DEVICE,
+                            modelOption = OnDeviceModelOption.STABLE
+                        )
+                    )
+                    val stableExt = stableModel.onDeviceExtension
+                    val stableStatus = stableExt?.checkStatus()
+                    val stableStatusStr = when (stableStatus) {
+                        OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
+                        OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
+                        OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                        else -> "UNAVAILABLE"
+                    }
+                    if (stableStatusStr != "UNAVAILABLE") {
+                        ext = stableExt
+                        statusStr = stableStatusStr
+                        currentOption = OnDeviceModelOption.STABLE
+                        _effectiveOnDeviceOption.value = "STABLE"
+                        Log.i(tag, "Gemini Nano $configuredOption option returned UNAVAILABLE; successfully failed over to STABLE ($statusStr).")
+                    }
+                } catch (e: Exception) {
+                    Log.d(tag, "STABLE failover check note: ${e.message}")
+                }
+            }
+
             if (ext != null) {
                 try {
                     val rawName = ext.getModelName()
@@ -105,15 +166,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                     Log.d(tag, "getModelName note: ${e.message}")
                 }
             }
-            val status = ext?.checkStatus()
-            val statusStr = when (status) {
-                OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
-                OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
-                OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-                OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"
-                null -> "UNAVAILABLE"
-                else -> "UNAVAILABLE"
-            }
+
             _nanoStatus.value = if (statusStr == "DOWNLOADING" && _nanoDownloadProgress.value != null) {
                 "DOWNLOADING (${_nanoDownloadProgress.value}%)"
             } else {
@@ -234,7 +287,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         enableGrounding: Boolean = true,
         maxTokens: Int? = 1024,
-        isOffline: Boolean = false
+        isOffline: Boolean = false,
+        fallbackInput: String = ""
     ): AiExecutionResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         var actualSource = "LOCAL_FALLBACK"
@@ -244,6 +298,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         var bytesSentToCloud = 0L
         val groundingSources = mutableListOf<GroundingSource>()
         var cloudExceptionMessage: String? = null
+        var searchEntryPointContent: String? = null
 
         if (mode == InferenceMode.ONLY_ON_DEVICE) {
             // Re-check status cheaply before each ONLY_ON_DEVICE call
@@ -293,7 +348,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 } catch (e: Exception) {
                     val errorClass = e.javaClass.simpleName
                     Log.w(tag, "On-device inference exception ($errorClass: ${e.message}). Using honest local safety rule fallback.")
-                    val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                    val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
                     resultText = fallback.text
                     actualSource = "LOCAL_FALLBACK"
                     reportedModelName = "Local Rule Fallback (No AICore)"
@@ -301,7 +356,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 }
             } else {
                 // Honest Local Rule Fallback: AICore is UNAVAILABLE / not ready
-                val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
                 resultText = fallback.text
                 actualSource = "LOCAL_FALLBACK"
                 reportedModelName = "Local Rule Fallback (No AICore)"
@@ -314,7 +369,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
 
             if (isOffline && !isNanoAvailable) {
                 // If isOffline is true and Nano is not AVAILABLE, skip SDK call and go straight to LOCAL_FALLBACK with 0 bytes
-                val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
                 resultText = fallback.text
                 actualSource = "LOCAL_FALLBACK"
                 reportedModelName = "Local Rule Fallback (No AICore)"
@@ -364,7 +419,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 } catch (e: Exception) {
                     val errorMsg = e.message ?: e.javaClass.simpleName
                     Log.w(tag, "PREFER_ON_DEVICE fallback note ($errorMsg). Using local rule coach.")
-                    val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                    val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
                     resultText = fallback.text
                     actualSource = "LOCAL_FALLBACK"
                     reportedModelName = "Local Rule Fallback (No AICore)"
@@ -387,12 +442,14 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                             modelName = cloudModelName,
                             generationConfig = generationConfig {
                                 responseMimeType = "application/json"
+                                maxOutputTokens = maxTokens ?: 4096
                             },
                             tools = listOf(Tool.googleSearch())
                         )
                         val response = groundedModel.generateContent(prompt)
-                        responseText = response.text ?: ""
-                        if (responseText.isNotBlank()) {
+                        val rawOut = response.text ?: ""
+                        if (rawOut.isNotBlank()) {
+                            responseText = stripFences(rawOut)
                             wasGrounded = true
                             try {
                                 val candidate = response.candidates.firstOrNull()
@@ -408,32 +465,86 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                                         )
                                     }
                                 }
+                                searchEntryPointContent = metadata?.searchEntryPoint?.renderedContent
                             } catch (e: Exception) {
                                 Log.d(tag, "Grounding metadata parsing note: ${e.message}")
                             }
                         }
+                    } catch (stopEx: ResponseStoppedException) {
+                        val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                        Log.w(tag, "ResponseStoppedException in grounded JSON call: FinishReason=$reason")
+                        cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
                     } catch (groundingEx: Exception) {
                         val gMsg = groundingEx.message ?: groundingEx.javaClass.simpleName
-                        Log.w(tag, "Grounding with Tool.googleSearch() failed ($gMsg). Retrying once without tools (ungrounded).")
-                        cloudExceptionMessage = "Grounding failed ($gMsg) -> retried ungrounded"
+                        Log.w(tag, "Grounding with Tool.googleSearch() & application/json failed ($gMsg). Retrying grounded without responseMimeType.")
+                        cloudExceptionMessage = "Grounding JSON failed ($gMsg) -> retrying plain grounded"
+                        try {
+                            val plainGroundedModel = firebaseAi.generativeModel(
+                                modelName = cloudModelName,
+                                generationConfig = generationConfig {
+                                    maxOutputTokens = maxTokens ?: 4096
+                                },
+                                tools = listOf(Tool.googleSearch())
+                            )
+                            val plainResp = plainGroundedModel.generateContent(prompt)
+                            val plainText = plainResp.text ?: ""
+                            if (plainText.isNotBlank()) {
+                                responseText = stripFences(plainText)
+                                wasGrounded = true
+                                try {
+                                    val candidate = plainResp.candidates.firstOrNull()
+                                    val metadata = candidate?.groundingMetadata
+                                    metadata?.groundingChunks?.forEach { chunk ->
+                                        chunk.web?.let { web ->
+                                            groundingSources.add(
+                                                GroundingSource(
+                                                    title = web.title ?: "Exercise Science Guideline",
+                                                    uri = web.uri ?: "https://www.cdc.gov/physicalactivity",
+                                                    domain = web.domain ?: "cdc.gov"
+                                                )
+                                            )
+                                        }
+                                    }
+                                    searchEntryPointContent = metadata?.searchEntryPoint?.renderedContent
+                                } catch (e: Exception) {
+                                    Log.d(tag, "Grounding metadata parsing note: ${e.message}")
+                                }
+                            }
+                        } catch (stopEx2: ResponseStoppedException) {
+                            val reason = stopEx2.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                            Log.w(tag, "ResponseStoppedException in plain grounded call: FinishReason=$reason")
+                            cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
+                        } catch (retryEx: Exception) {
+                            val rMsg = retryEx.message ?: retryEx.javaClass.simpleName
+                            Log.w(tag, "Plain grounded call failed ($rMsg). Falling back to ungrounded.")
+                            cloudExceptionMessage = "Grounding search failed ($rMsg) -> falling back ungrounded"
+                        }
                     }
                 }
 
                 if (responseText.isBlank()) {
                     // Retry once without tools (ungrounded) or execute ungrounded directly
-                    val ungroundedModel = firebaseAi.generativeModel(
-                        modelName = cloudModelName,
-                        generationConfig = generationConfig {
-                            responseMimeType = "application/json"
-                        },
-                        tools = emptyList()
-                    )
-                    val response = ungroundedModel.generateContent(prompt)
-                    responseText = response.text ?: ""
-                    wasGrounded = false
-                    groundingSources.clear()
-                    if (enableGrounding) {
-                        usedModelName = "$cloudModelName (ungrounded)"
+                    try {
+                        val ungroundedModel = firebaseAi.generativeModel(
+                            modelName = cloudModelName,
+                            generationConfig = generationConfig {
+                                responseMimeType = "application/json"
+                                maxOutputTokens = maxTokens ?: 4096
+                            },
+                            tools = emptyList()
+                        )
+                        val response = ungroundedModel.generateContent(prompt)
+                        responseText = response.text ?: ""
+                        wasGrounded = false
+                        groundingSources.clear()
+                        searchEntryPointContent = null
+                        if (enableGrounding) {
+                            usedModelName = "$cloudModelName (ungrounded)"
+                        }
+                    } catch (stopEx: ResponseStoppedException) {
+                        val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                        Log.w(tag, "ResponseStoppedException in ungrounded call: FinishReason=$reason")
+                        cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
                     }
                 }
 
@@ -444,13 +555,14 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 actualSource = "IN_CLOUD"
                 reportedModelName = usedModelName
             } catch (e: Exception) {
-                val errorMsg = e.message ?: e.javaClass.simpleName
-                Log.w(tag, "Cloud inference note ($errorMsg). Using deterministic offline template.")
-                val fallback = executeFallbackEngine(taskType, prompt, enableGrounding)
+                val errorClass = e.javaClass.simpleName
+                val errorMsg = "$errorClass: ${e.message ?: "Unknown error"}"
+                Log.w(tag, "Cloud inference exception ($errorMsg). Using deterministic offline template.")
+                val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
                 resultText = fallback.text
                 actualSource = "CLOUD_FAILED_TEMPLATE"
                 reportedModelName = "Offline Template (Cloud call failed)"
-                bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
+                bytesSentToCloud = (if (fallbackInput.isNotBlank()) fallbackInput else prompt).toByteArray(Charsets.UTF_8).size.toLong()
                 groundingSources.clear()
                 cloudExceptionMessage = errorMsg
             }
@@ -513,18 +625,20 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             modelName = reportedModelName,
             bytesSentToCloud = bytesSentToCloud,
             isHardwareAccelerated = isHardwareAccelerated,
-            groundingSources = groundingSources
+            groundingSources = groundingSources,
+            cloudErrorMessage = cloudExceptionMessage,
+            searchEntryPointContent = searchEntryPointContent
         )
     }
 
     internal fun executeFallbackEngine(
         taskType: String,
-        prompt: String,
+        fallbackInput: String,
         enableGrounding: Boolean
     ): AiExecutionResult {
         return when (taskType) {
             "PHI_FIREWALL_SCRUBBER" -> {
-                val scrubbedJson = computeLocalScrubberJson(prompt)
+                val scrubbedJson = computeLocalScrubberJson(fallbackInput)
                 AiExecutionResult(
                     text = scrubbedJson,
                     inferenceSource = "LOCAL_FALLBACK",
@@ -536,7 +650,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 )
             }
             "DAILY_READINESS_GATEKEEPER" -> {
-                val readinessJson = computeLocalReadinessJson(prompt)
+                val readinessJson = computeLocalReadinessJson(fallbackInput)
                 AiExecutionResult(
                     text = readinessJson,
                     inferenceSource = "LOCAL_FALLBACK",
@@ -548,20 +662,20 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 )
             }
             "CLOUD_EXERCISE_PLANNER" -> {
-                val planJson = computeCloudExercisePlanJson(prompt)
+                val planJson = computeCloudExercisePlanJson(fallbackInput)
                 AiExecutionResult(
                     text = planJson,
                     inferenceSource = "CLOUD_FAILED_TEMPLATE",
                     latencyMs = 380L,
                     requestedMode = "ONLY_IN_CLOUD",
                     modelName = "Offline Template (Cloud call failed)",
-                    bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong(),
+                    bytesSentToCloud = fallbackInput.toByteArray(Charsets.UTF_8).size.toLong(),
                     isHardwareAccelerated = false,
                     groundingSources = emptyList()
                 )
             }
             "COACH_EXPLANATION" -> {
-                val coachNote = computeLocalCoachExplanation(prompt)
+                val coachNote = computeLocalCoachExplanation(fallbackInput)
                 AiExecutionResult(
                     text = coachNote,
                     inferenceSource = "LOCAL_FALLBACK",
@@ -586,8 +700,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         }
     }
 
-    private fun computeLocalScrubberJson(prompt: String): String {
-        val lower = prompt.lowercase()
+    private fun computeLocalScrubberJson(input: String): String {
+        val lower = input.lowercase()
 
         // Clinical Red-Flag Circuit Breaker detection
         val isChestPain = lower.contains("chest pain") || lower.contains("chest pressure") || lower.contains("radiating")
@@ -675,27 +789,23 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         """.trimIndent()
     }
 
-    private fun computeLocalReadinessJson(prompt: String): String {
-        val lower = prompt.lowercase()
-        var sleep = 7.0f
-        var soreness = 3
-        var energy = 7
+    private fun computeLocalReadinessJson(input: String): String {
+        val pairs = input.split(";").mapNotNull {
+            val parts = it.split("=", limit = 2)
+            if (parts.size == 2) parts[0].trim().lowercase() to parts[1].trim() else null
+        }.toMap()
 
-        Regex("""sleep[^\d]*(\d+(\.\d+)?)""").find(lower)?.let {
-            sleep = it.groupValues[1].toFloatOrNull() ?: 7.0f
-        }
-        Regex("""soreness[^\d]*(\d+)""").find(lower)?.let {
-            soreness = it.groupValues[1].toIntOrNull() ?: 3
-        }
-        Regex("""energy[^\d]*(\d+)""").find(lower)?.let {
-            energy = it.groupValues[1].toIntOrNull() ?: 7
-        }
+        val sleep = pairs["sleep"]?.toFloatOrNull() ?: 7.0f
+        val soreness = pairs["soreness"]?.toIntOrNull() ?: 3
+        val energy = pairs["energy"]?.toIntOrNull() ?: 7
+        val flare = pairs["flare"] ?: ""
 
-        var score = (sleep * 8.0f + energy * 4.5f - soreness * 4.0f).toInt().coerceIn(15, 98)
-
-        if (lower.contains("stiffness") || lower.contains("fatigue") || lower.contains("flare")) {
-            score = (score - 18).coerceAtLeast(20)
+        var score = (sleep * 8.0f + energy * 4.5f - soreness * 4.0f).toInt()
+        val flareLower = flare.lowercase()
+        if (flare.isNotBlank() && (flareLower.contains("stiffness") || flareLower.contains("fatigue") || flareLower.contains("flare"))) {
+            score -= 18
         }
+        score = score.coerceIn(15, 98)
 
         val isScaledDown = score < 60
         val scaleReason = if (isScaledDown) {
