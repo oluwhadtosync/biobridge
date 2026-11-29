@@ -10,7 +10,7 @@
 - **Visual:** Camera opens on BioBridge home screen (`TodayReadinessScreen`). The Clinical Daylight UI displays crisp typography, the non-medical disclaimer banner, and the top-right telemetry pill (`⚡ 0 | ☁️ 0`).
 - **Voiceover:**
   > "Millions of people living with hypertension, asthma, or recovering from joint injuries want adaptive fitness plans, but they can't safely upload private medical records or medication names to cloud LLMs.
-  > Meet **BioBridge**: a zero-leak health constraint firewall and offline adaptive coach powered by **Firebase AI Logic**, **Gemini Nano**, and **Cloud Gemini 2.0 Flash**."
+  > Meet **BioBridge**: a zero-leak health constraint firewall and offline adaptive coach powered by **Firebase AI Logic**, **Gemini Nano**, and **Gemini 3.x Flash (resolved at runtime, default gemini-3.8-flash)**."
 
 ---
 
@@ -31,7 +31,7 @@
   - The plan displays: **"Adaptive Joint-Preserving Metabolic & Mobility Plan"**.
   - Show the 4-day adaptive schedule with zero knee shear exercises (Recumbent Bike, Bilateral Glute Bridges).
   - Scroll to the clickable **Clinical Exercise-Science Citations (Grounding)** section showing AHA and CDC chips.
-  - Tap the Telemetry Pill again to show `Task: CLOUD_EXERCISE_PLANNER`, `Mode: ONLY_IN_CLOUD`, `Model: gemini-2.0-flash`, with attempted prompt bytes.
+  - Tap the Telemetry Pill again to show `Task: CLOUD_EXERCISE_PLANNER`, `Mode: PREFER_IN_CLOUD`, `Model: gemini-3.8-flash (active)`, with attempted prompt bytes.
 - **Voiceover:**
   > "Now, Brain 2 in the cloud ingests only the anonymized mathematical vector—zero private text—and uses Firebase AI Logic with Google Search Grounding to generate a safe 4-day plan. Every movement is cited against authentic American Heart Association and CDC guidelines with live, clickable source chips."
 

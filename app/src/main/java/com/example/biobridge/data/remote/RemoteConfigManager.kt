@@ -57,7 +57,8 @@ class RemoteConfigManager {
         val threshold = remoteConfig.getLong("readiness_scale_down_threshold").let {
             if (it <= 0) 60L else it
         }
-        val model = remoteConfig.getString("cloud_model_name").ifBlank { AiModels.DEFAULT_CLOUD_MODEL }
+        val rawModel = remoteConfig.getString("cloud_model_name").ifBlank { AiModels.DEFAULT_CLOUD_MODEL }
+        val model = if (rawModel == "gemini-2.0-flash" || rawModel == "gemini-2.5-flash") AiModels.DEFAULT_CLOUD_MODEL else rawModel
         val grounding = remoteConfig.getBoolean("enable_search_grounding")
         val modelOption = remoteConfig.getString("on_device_model_option").ifBlank { "STABLE" }
         val days = remoteConfig.getLong("default_weekly_days").let {

@@ -34,6 +34,7 @@ import com.example.biobridge.ui.theme.SoftMist
 
 enum class BadgeType {
     ON_DEVICE_NANO,
+    ON_DEVICE_DRAFT,
     IN_CLOUD_GEMINI,
     LOCAL_RULE_FALLBACK,
     WARNING_SCALED_DOWN,
@@ -53,6 +54,12 @@ fun HybridAiBadge(
             ForestEmerald,
             MintBorder,
             "ON_DEVICE · Gemini Nano"
+        )
+        BadgeType.ON_DEVICE_DRAFT -> BadgeStyle(
+            MintWash,
+            ForestEmerald,
+            MintBorder,
+            "ON_DEVICE · Draft"
         )
         BadgeType.IN_CLOUD_GEMINI -> BadgeStyle(
             SkyWash,

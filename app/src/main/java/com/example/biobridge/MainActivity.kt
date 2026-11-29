@@ -93,6 +93,7 @@ fun MainAppScaffold(viewModel: BioBridgeViewModel) {
     val isRunningDiagnostics by viewModel.isRunningDiagnostics.collectAsState()
     val authLoading by viewModel.authLoading.collectAsState()
     val authError by viewModel.authErrorMessage.collectAsState()
+    val resolvedCloudModel by viewModel.resolvedCloudModel.collectAsState()
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -288,7 +289,8 @@ fun MainAppScaffold(viewModel: BioBridgeViewModel) {
                 telemetryLogs = telemetryLogs,
                 diagnosticResults = diagnosticResults,
                 isRunningDiagnostics = isRunningDiagnostics,
-                onRunDiagnostics = { viewModel.runDiagnostics() }
+                onRunDiagnostics = { viewModel.runDiagnostics() },
+                resolvedCloudModel = resolvedCloudModel
             )
         }
 

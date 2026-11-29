@@ -113,7 +113,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
 
         val result = router.executeInference(
             prompt = prompt,
-            mode = InferenceMode.ONLY_IN_CLOUD,
+            mode = InferenceMode.PREFER_IN_CLOUD,
             taskType = "CLOUD_EXERCISE_PLANNER",
             cloudModelName = cloudModelName,
             enableGrounding = enableGrounding,
@@ -149,10 +149,11 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
 
             val finalDays = if (parsedDays.isNotEmpty()) parsedDays else createFallbackDays(vector)
 
-            val isFallback = result.inferenceSource == "CLOUD_FAILED_TEMPLATE" || parsedDays.isEmpty()
+            val isDraft = result.isOnDeviceDraft
+            val isFallback = result.inferenceSource == "CLOUD_FAILED_TEMPLATE" || (parsedDays.isEmpty() && !isDraft)
             // Never attach fabricated grounding sources. Only show sources from real groundingMetadata.
             val sources = result.groundingSources
-            val isUngrounded = result.modelName.contains("ungrounded") || (enableGrounding && sources.isEmpty() && !isFallback)
+            val isUngrounded = isDraft || result.modelName.contains("ungrounded") || (enableGrounding && sources.isEmpty() && !isFallback)
 
             WorkoutPlan(
                 id = UUID.randomUUID().toString(),
@@ -165,6 +166,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 isOfflineCached = false,
                 isTemplateFallback = isFallback,
                 isUngrounded = isUngrounded,
+                isOnDeviceDraft = isDraft,
                 cloudErrorMessage = result.cloudErrorMessage,
                 searchEntryPointContent = result.searchEntryPointContent,
                 createdAt = System.currentTimeMillis()
@@ -180,8 +182,9 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
                 cloudModelUsed = result.modelName,
                 latencyMs = result.latencyMs,
                 isOfflineCached = false,
-                isTemplateFallback = true,
-                isUngrounded = false,
+                isTemplateFallback = !result.isOnDeviceDraft,
+                isUngrounded = true,
+                isOnDeviceDraft = result.isOnDeviceDraft,
                 cloudErrorMessage = result.cloudErrorMessage ?: e.message,
                 searchEntryPointContent = result.searchEntryPointContent,
                 createdAt = System.currentTimeMillis()

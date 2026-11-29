@@ -1,6 +1,7 @@
 package com.example.biobridge.data.model
 
 import com.example.biobridge.data.ai.AiModels
+import com.google.firebase.firestore.PropertyName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -17,7 +18,8 @@ data class ExerciseItem(
     val repsOrDuration: String = "",
     val jointSafetyNote: String = "",
     val recoveryTip: String = "",
-    val isAdaptedForRecovery: Boolean = false
+    @get:PropertyName("isAdaptedForRecovery") @set:PropertyName("isAdaptedForRecovery")
+    var isAdaptedForRecovery: Boolean = false
 )
 
 @Serializable
@@ -41,9 +43,14 @@ data class WorkoutPlan(
     val groundingSources: List<GroundingSource> = emptyList(),
     val cloudModelUsed: String = AiModels.DEFAULT_CLOUD_MODEL,
     val latencyMs: Long = 0L,
-    val isOfflineCached: Boolean = false,
-    val isTemplateFallback: Boolean = false,
-    val isUngrounded: Boolean = false,
+    @get:PropertyName("isOfflineCached") @set:PropertyName("isOfflineCached")
+    var isOfflineCached: Boolean = false,
+    @get:PropertyName("isTemplateFallback") @set:PropertyName("isTemplateFallback")
+    var isTemplateFallback: Boolean = false,
+    @get:PropertyName("isUngrounded") @set:PropertyName("isUngrounded")
+    var isUngrounded: Boolean = false,
+    @get:PropertyName("isOnDeviceDraft") @set:PropertyName("isOnDeviceDraft")
+    var isOnDeviceDraft: Boolean = false,
     val cloudErrorMessage: String? = null,
     val searchEntryPointContent: String? = null,
     val createdAt: Long = System.currentTimeMillis()

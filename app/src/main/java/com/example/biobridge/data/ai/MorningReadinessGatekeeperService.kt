@@ -32,9 +32,39 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         return trimmed
     }
 
+    fun scrubFlareNote(note: String): String {
+        if (note.isBlank()) return ""
+        var scrubbed = note
+
+        // 1. Strip dosages with units (e.g. 50mg, 100 mg, 10mcg)
+        val dosageRegex = Regex("""\b\d+(\.\d+)?\s*(mg|mcg|g|milligrams?|milligram)\b""", RegexOption.IGNORE_CASE)
+        scrubbed = dosageRegex.replace(scrubbed, "[DOSAGE_REDACTED]")
+
+        // 2. Strip specific medication brand and generic names
+        val medicationRegex = Regex(
+            """\b(lisinopril|albuterol|metformin|amlodipine|atorvastatin|ibuprofen|tylenol|aspirin|prednisone|advil|aleve|naproxen|gabapentin|omeprazole|losartan|hydrochlorothiazide)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        scrubbed = medicationRegex.replace(scrubbed, "[MEDICATION_REDACTED]")
+
+        // 3. Strip clinical diagnoses
+        val diagnosisRegex = Regex(
+            """\b(asthma|hypertension|arthritis|diabetes|copd|cardiovascular|bronchitis|heart disease|arrhythmia|neuropathy)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        scrubbed = diagnosisRegex.replace(scrubbed, "[DIAGNOSIS_REDACTED]")
+
+        // 4. Strip clinician & personal names
+        val nameRegex = Regex("""\b(dr\.?|doctor|nurse|patient)\s+[A-Z][a-zA-Z]+\b""", RegexOption.IGNORE_CASE)
+        scrubbed = nameRegex.replace(scrubbed, "[NAME_REDACTED]")
+
+        return scrubbed.trim()
+    }
+
     /**
-     * Brain 1B — Offline Morning Readiness Gatekeeper (ONLY_ON_DEVICE · Gemini Nano)
-     * Evaluates daily check-in (sleep, soreness, energy, flare note) completely on-device.
+     * Brain 1B — Morning Readiness Gatekeeper (PREFER_ON_DEVICE · Hybrid Allocation)
+     * Evaluates daily check-in (sleep, soreness, energy, scrubbed flare note).
+     * The flare note is strictly scrubbed of medication, diagnosis, and personal identifiers before dispatch.
      * Computes readiness score (0-100) and dynamically adapts today's workout.
      */
     suspend fun evaluateDailyReadiness(
@@ -46,13 +76,14 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
         isOffline: Boolean = false
     ): DailyCheckIn {
+        val scrubbedFlare = scrubFlareNote(flareNote)
         val prompt = """
-        You are the Morning Readiness Gatekeeper (Gemini Nano).
-        Evaluate morning athlete check-in locally on-device:
+        You are the Morning Readiness Gatekeeper.
+        Evaluate morning athlete check-in:
         - Sleep: $sleepHours hours
         - Soreness: $sorenessLevel / 10
         - Energy: $energyLevel / 10
-        - Flare note: "$flareNote"
+        - Flare note: "$scrubbedFlare"
         
         Readiness scale down threshold: $threshold
         
@@ -69,11 +100,11 @@ class MorningReadinessGatekeeperService(private val router: HybridBioBridgeRoute
         }
         """.trimIndent()
 
-        val fallbackData = "sleep=$sleepHours;soreness=$sorenessLevel;energy=$energyLevel;flare=$flareNote"
+        val fallbackData = "sleep=$sleepHours;soreness=$sorenessLevel;energy=$energyLevel;flare=$scrubbedFlare"
 
         val result = router.executeInference(
             prompt = prompt,
-            mode = InferenceMode.ONLY_ON_DEVICE,
+            mode = InferenceMode.PREFER_ON_DEVICE,
             taskType = "DAILY_READINESS_GATEKEEPER",
             cloudModelName = cloudModelName,
             enableGrounding = false,

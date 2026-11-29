@@ -101,7 +101,14 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             // Defense in depth: redFlagDetected = nanoResult || regexResult
             val finalRedFlag = nanoRedFlag || regexRedFlag
             val finalReason = when {
-                nanoRedFlag && regexRedFlag -> listOfNotNull(nanoReason, regexCheck.second).joinToString("; ")
+                nanoRedFlag && regexRedFlag -> {
+                    listOfNotNull(nanoReason, regexCheck.second)
+                        .flatMap { it.split(";") }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("; ")
+                }
                 regexRedFlag -> regexCheck.second
                 else -> nanoReason
             }
@@ -160,9 +167,22 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             val fbRedFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
             val combinedRedFlag = fbRedFlag || regexRedFlag
 
+            val combinedReason = when {
+                fbRedFlag && regexRedFlag -> {
+                    listOfNotNull(root["redFlagReason"]?.jsonPrimitive?.content, regexCheck.second)
+                        .flatMap { it.split(";") }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("; ")
+                }
+                regexRedFlag -> regexCheck.second
+                else -> root["redFlagReason"]?.jsonPrimitive?.content
+            }
+
             MovementConstraintVector(
                 redFlagDetected = combinedRedFlag,
-                redFlagReason = if (combinedRedFlag) (root["redFlagReason"]?.jsonPrimitive?.content ?: regexCheck.second) else null,
+                redFlagReason = if (combinedRedFlag) combinedReason else null,
                 detectionSource = "On-device safety rules",
                 intensityCap = if (combinedRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE"),
                 avoidJointLoad = if (combinedRedFlag) {

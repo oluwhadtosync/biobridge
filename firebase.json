@@ -8,7 +8,7 @@
       "anonymous": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "Biobridge",
-        "supportEmail": "oluwhadtosync@gmail.com",
+        "supportEmail": "support@example.com",
         "authorizedRedirectUris": [
           "https:\/\/biobridge-fd73.firebaseapp.com\/__\/auth\/handler"
         ]

@@ -48,8 +48,10 @@ class PendingPlanQueueCoordinator(
                     isOffline = false
                 )
                 firestorePlanRepo.saveWorkoutPlan(plan)
-                localVault.markQueueItemCompleted(item.id)
-                Log.d(tag, "Successfully synced pending plan ${item.id} -> ${plan.id}")
+                if (!plan.isOnDeviceDraft && !plan.isTemplateFallback) {
+                    localVault.markQueueItemCompleted(item.id)
+                    Log.d(tag, "Successfully synced pending plan ${item.id} -> ${plan.id}")
+                }
             } catch (e: Exception) {
                 Log.e(tag, "Error processing queued item ${item.id}: ${e.message}")
             }

@@ -795,7 +795,7 @@ fun CoachExplanationCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (explanation == null) "Ask Coach AI (PREFER_ON_DEVICE)" else "Refresh Coach Insight",
+                    text = if (explanation == null) "Ask Coach AI (PREFER_ON_DEVICE)" else "Regenerate",
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
                 )

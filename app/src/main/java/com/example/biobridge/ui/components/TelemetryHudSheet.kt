@@ -89,6 +89,7 @@ fun TelemetryHudSheet(
     diagnosticResults: List<com.example.biobridge.data.ai.DiagnosticItem> = emptyList(),
     isRunningDiagnostics: Boolean = false,
     onRunDiagnostics: () -> Unit = {},
+    resolvedCloudModel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -245,7 +246,11 @@ fun TelemetryHudSheet(
 
                     HudRow(
                         label = "Cloud Inference Endpoint",
-                        value = config.cloudModelName,
+                        value = if (!resolvedCloudModel.isNullOrBlank()) {
+                            "$resolvedCloudModel (active)"
+                        } else {
+                            config.cloudModelName
+                        },
                         valueColor = CharcoalInk
                     )
 

@@ -8,7 +8,7 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == uid;
     }
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.email == "oluwhadtosync@gmail.com" && request.auth.token.email_verified == true;
+      return isAuthenticated() && request.auth.token.admin == true;
     }
 
     match /users/{uid} {

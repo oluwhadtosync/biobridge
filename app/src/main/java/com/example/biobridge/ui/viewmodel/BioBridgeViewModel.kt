@@ -49,6 +49,8 @@ class BioBridgeViewModel(
     private val _diagnosticResults = MutableStateFlow<List<com.example.biobridge.data.ai.DiagnosticItem>>(emptyList())
     val diagnosticResults: StateFlow<List<com.example.biobridge.data.ai.DiagnosticItem>> = _diagnosticResults.asStateFlow()
 
+    val resolvedCloudModel: StateFlow<String> = app.hybridRouter.resolvedCloudModel
+
     private val _isRunningDiagnostics = MutableStateFlow(false)
     val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
 
@@ -225,6 +227,7 @@ class BioBridgeViewModel(
                     isOffline = isOffline.value
                 )
                 app.localVaultRepository.saveCheckIn(checkIn)
+                generateCoachExplanation()
             } catch (e: Exception) {
                 Log.e(tag, "Check-in failed: ${e.message}")
             } finally {
@@ -270,22 +273,24 @@ class BioBridgeViewModel(
                 val vectorId = UUID.randomUUID().toString()
                 app.firestorePlanRepository.saveConstraintVector(vectorId, vector)
 
-                // 4. Brain 2 — Grounded Exercise-Science Planner (ONLY_IN_CLOUD) or Offline Queue
+                // 4. Brain 2 — Grounded Exercise-Science Planner (PREFER_IN_CLOUD) or Offline Draft / Queue
                 val offlineEffective = isOffline.value
-                if (offlineEffective) {
+                _isGeneratingPlan.value = true
+                val plan = app.cloudPlannerService.generateGroundedPlan(
+                    vector = vector,
+                    cloudModelName = config.cloudModelName,
+                    enableGrounding = config.enableSearchGrounding,
+                    isOffline = offlineEffective
+                )
+                _workoutPlan.value = plan
+                app.firestorePlanRepository.saveWorkoutPlan(plan)
+                generateCoachExplanation()
+
+                // Keep pending queue if offline, on-device draft, or template fallback so it re-grounds online
+                if (offlineEffective || plan.isOnDeviceDraft || plan.isTemplateFallback) {
                     val vectorJson = json.encodeToString(vector)
                     app.localVaultRepository.enqueuePendingPlan(vectorJson)
-                    Log.d(tag, "Device is offline / Airplane Mode simulated: Queued scrubbed plan request locally.")
-                } else {
-                    _isGeneratingPlan.value = true
-                    val plan = app.cloudPlannerService.generateGroundedPlan(
-                        vector = vector,
-                        cloudModelName = config.cloudModelName,
-                        enableGrounding = config.enableSearchGrounding,
-                        isOffline = false
-                    )
-                    _workoutPlan.value = plan
-                    app.firestorePlanRepository.saveWorkoutPlan(plan)
+                    Log.d(tag, "Enqueued plan request to pending queue for online re-grounding (isOffline=$offlineEffective, isDraft=${plan.isOnDeviceDraft}, isFallback=${plan.isTemplateFallback}).")
                 }
             } catch (e: Exception) {
                 Log.e(tag, "Scrub and build plan failed: ${e.message}")

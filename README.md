@@ -3,10 +3,19 @@
 [![BioBridge Android CI](https://github.com/example/biobridge/actions/workflows/build.yml/badge.svg?branch=android-app-biobridge)](https://github.com/example/biobridge/actions/workflows/build.yml)
 
 > **#BuildHybridAI 2026 Hackathon Project**  
-> Native Android (Kotlin + Jetpack Compose + Material 3)  
-> Powered by **Firebase AI Logic**, **Gemini Nano**, **Cloud Gemini 2.0 Flash**, **Firebase App Check**, and **Cloud Firestore**.
+> **Platform:** Native Android (Kotlin + Jetpack Compose + Material 3, Android 8.0+ / API 26+)  
+> **Hybrid Inference:** **Gemini Nano** (via `firebase-ai-ondevice:16.0.0-beta08`) & **Gemini 3.x Flash (resolved at runtime, default gemini-3.8-flash)** (via `firebase-ai:18.2.0`)  
+> **Backend & Security:** **Firebase App Check** (Monitoring Mode for judging), **Cloud Firestore**, and **Firebase Remote Config**  
+> **Prebuilt APK:** [Download Latest Debug APK](https://github.com/example/biobridge/releases/latest) (`com.example.biobridge.preview`)  
+> 🕒 **Final Submission Commit:** All final code and documentation committed before the hackathon deadline (Nov 30, 2026 2:00 PM PT).
 
-BioBridge is a privacy-first movement adaptation engine built for individuals managing sensitive health conditions (hypertension, asthma, joint rehabilitation, chronic fatigue) who refuse to upload their unredacted medical details to third-party cloud LLMs.
+---
+
+## ⚡ 3-Step Judge Quick Start
+
+1. **Install the APK:** Download `app-debug.apk` from [GitHub Releases](https://github.com/example/biobridge/releases/latest) and install via `adb install -r app-debug.apk` (or open directly on device).
+2. **Zero-Setup Verification (Monitoring Mode):** Launch the app. App Check is in monitoring mode, so cloud planning and diagnostics work instantly out of the box with zero debug token registration or console setup.
+3. **Try the 1-Tap Scenarios:** On the **Today** tab, tap **🧪 Asthma + Knee Rehab** to watch Brain 1A scrub raw PHI with **0 bytes egress**; adjust readiness to see Brain 1B scale down workouts; or switch to **Weekly Plan** to inspect evidence-based routines grounded via Google Search citations.
 
 ---
 
@@ -34,15 +43,16 @@ flowchart TD
         ScrubbedVector["Scrubbed Movement Constraint Vector\n(intensityCap, avoidJointLoad, cardioMode)"]
         
         MorningCheckIn["Morning Check-In\n(Sleep, Soreness, Energy, Flare)"]
-        Brain1B["Brain 1B: Morning Readiness Gatekeeper\n(ONLY_ON_DEVICE · Gemini Nano)"]
+        Brain1B["Brain 1B: Morning Readiness Gatekeeper\n(PREFER_ON_DEVICE · Gemini Nano)"]
         ReadinessScore["Readiness Score (0-100)\n& Dynamic Workout Scaling"]
 
-        Brain3["Brain 3: Coach Explanation\n(PREFER_ON_DEVICE · Dynamic Selection)"]
+        Brain3["Brain 3: Coach Explanation\n(PREFER_ON_DEVICE · Auto-Triggered)"]
+        Brain2Draft["Brain 2 Draft Plan\n(ONLY_ON_DEVICE · Offline Draft)"]
     end
 
     subgraph CloudBoundary ["☁️ CLOUD BACKEND (Firebase & Google AI)"]
         AppCheckGate["Firebase App Check\n(Play Integrity / Debug Provider)"]
-        CloudPlanner["Brain 2: Grounded Exercise Planner\n(ONLY_IN_CLOUD · Gemini 2.0 Flash)"]
+        CloudPlanner["Brain 2: Grounded Exercise Planner\n(PREFER_IN_CLOUD · Gemini Flash)"]
         GoogleSearchTool["Google Search Grounding Tool\nTool.googleSearch()"]
         FirestoreDB[("Cloud Firestore\n(users/{uid}/workoutPlans)")]
     end
@@ -62,24 +72,26 @@ flowchart TD
     CloudPlanner --> FirestoreDB
     FirestoreDB -- "Offline Persistent Cache" --> ReadinessScore
 
+    ScrubbedVector -. "Offline Fallback" .-> Brain2Draft
     ScrubbedVector --> Brain3
     Brain3 -. "Auto-Selects Local Nano or Cloud" .-> CloudPlanner
 ```
 
 ---
 
-## 🧠 Brain Breakdown & Non-Obvious Hybrid Rationale
+## 🧠 Hybrid Routing Matrix
 
-| Brain Component | Inference Target | Model | Responsibility |
-|---|---|---|---|
-| **Brain 1A: PHI Privacy Firewall** | `ONLY_ON_DEVICE` | Gemini Nano (AICore) · *Local Rule Fallback if AICore absent* | Scans raw health notes, strips all drug names & diagnoses, derives joint load constraints, and executes clinical red-flag circuit breaker. |
-| **Brain 1B: Morning Readiness Gatekeeper** | `ONLY_ON_DEVICE` | Gemini Nano (AICore) · *Local Rule Fallback if AICore absent* | Evaluates daily sleep, soreness, and energy offline; dynamically scales down workout duration & swaps compound lifts for joint mobility. |
-| **Brain 2: Grounded Exercise Planner** | `ONLY_IN_CLOUD` | Gemini 2.0 Flash + Search Grounding | Ingests scrubbed constraint vector (0 raw text) and generates a 4-day adaptive routine citing AHA, CDC, and APTA guidelines. |
-| **Brain 3: Adaptive Coach Explanation** | `PREFER_ON_DEVICE` | Gemini Nano or Gemini 2.0 Flash (SDK Selected) | Synthesizes a friendly 2-sentence explanation of today's routine using only sanitized movement names and duration. |
+| Brain Component | Task Type | Inference Target | Model | Offline / Fallback Path | Non-Obvious Hybrid Rationale |
+|---|---|---|---|---|---|
+| **Brain 1A: PHI Privacy Firewall** | `PHI_FIREWALL_SCRUBBER` | `ONLY_ON_DEVICE` | Gemini Nano (AICore) | `LOCAL_FALLBACK` (deterministic safety rules) | Strict zero-leak boundary. Raw medical notes, prescription names (e.g. Lisinopril), and acute symptoms never leave local device silicon (**0 bytes egress**). |
+| **Brain 1B: Morning Readiness Gatekeeper** | `DAILY_READINESS_GATEKEEPER` | `PREFER_ON_DEVICE` | Gemini Nano (AICore) or Cloud | `LOCAL_FALLBACK` (local mathematical model) | Evaluates sleep, soreness, energy, and locally scrubbed flare notes. Offline or without AICore, evaluates score locally with 0B egress. |
+| **Brain 2: Grounded Exercise Planner** | `CLOUD_EXERCISE_PLANNER` | `PREFER_IN_CLOUD` | Gemini 3.x Flash (resolved at runtime, default gemini-3.8-flash) + Search Grounding | `ONLY_ON_DEVICE` draft (when Nano `AVAILABLE`) -> `CLOUD_FAILED_TEMPLATE` (when offline without Nano) | Formulates 4-day regimen using `Tool.googleSearch()` grounding for clinical citations. If offline or cloud fails with Nano ready, generates an on-device draft badged "On-device draft · will be re-grounded online" and enqueues for re-grounding online. If neither works, falls back to an honest offline template with zero fake citations. |
+| **Brain 3: Adaptive Coach Explanation** | `COACH_EXPLANATION` | `PREFER_ON_DEVICE` | Gemini Nano or Gemini Flash | `IN_CLOUD` or `LOCAL_FALLBACK` | Non-PHI summary of movement rationale. Triggered automatically after check-in and plan adaptation; lets Firebase AI Logic optimize between local battery/thermal constraints and cloud. |
 
 ### Why Pinned Modes Differ Across Tasks
-- **Why Brain 1A & 1B are `ONLY_ON_DEVICE`:** Raw medical data (medication names, acute flare symptoms, clinical histories) carries strict regulatory (HIPAA/GDPR) and personal privacy constraints. Sending raw medical context to a cloud LLM creates irreversible data liability. BioBridge guarantees **0 bytes egress** for all PHI processing.
-- **Why Brain 2 is `ONLY_IN_CLOUD`:** Formulating exercise regimens requires deep knowledge retrieval and real-time medical guideline validation (`Tool.googleSearch()`). An on-device 4B model cannot verify the latest CDC/AHA clinical citations.
+- **Why Brain 1A is `ONLY_ON_DEVICE`:** Raw medical data (medication names, acute flare symptoms, clinical histories) carries strict regulatory (HIPAA/GDPR) and personal privacy constraints. Sending raw medical context to a cloud LLM creates irreversible data liability. BioBridge guarantees **0 bytes egress** for all PHI processing.
+- **Why Brain 1B is `PREFER_ON_DEVICE`:** Evaluates daily readiness with pre-scrubbed context. Flare notes are scrubbed on-device of any diagnoses or dosages before inference.
+- **Why Brain 2 is `PREFER_IN_CLOUD`:** Formulating exercise regimens requires deep knowledge retrieval and real-time medical guideline validation (`Tool.googleSearch()`). An on-device 4B model cannot verify the latest CDC/AHA clinical citations. However, if the device is offline or the cloud call fails, Gemini Nano generates an on-device draft plan so the user can continue their workout.
 - **Why Brain 3 is `PREFER_ON_DEVICE`:** The coach explanation uses *only* non-PHI sanitized movement names. It is completely safe for cloud egress, but benefits from low latency and zero network cost when Gemini Nano is ready. `InferenceMode.PREFER_ON_DEVICE` allows Firebase AI Logic to dynamically pick on-device hardware when cool and charged, or seamlessly route to Cloud Gemini without violating privacy.
 
 ---
@@ -110,8 +122,9 @@ Hackathon integrity is paramount. In execution environments without native Googl
 2. **Clear Source Differentiation:**
    - **`ON_DEVICE`**: Active when `GenerativeModel.onDeviceExtension` confirms AICore readiness. Model: `Gemini Nano (<name>) via AICore`.
    - **`LOCAL_FALLBACK`**: Active when AICore is unavailable. Model: `Local Rule Fallback (No AICore)`. Transparently logged in the Telemetry HUD with exact latency in milliseconds.
-   - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 2.0 Flash`.
-   - **`CLOUD_FAILED_TEMPLATE`**: Active if cloud call fails or Gemini endpoint is unavailable. Model: `Offline Template (Cloud call failed)`. Egress bytes attempted are recorded honestly, cloud inference count is NOT incremented, and no fabricated citations are ever attached. Plan is flagged with `isTemplateFallback = true`.
+   - **`IN_CLOUD`**: Active for grounded planning via Firebase AI Logic. Model: `Gemini 3.x Flash (resolved at runtime, default gemini-3.8-flash)`.
+   - **`ON_DEVICE` (Draft)**: Active when cloud is unreachable or offline and Gemini Nano is available. Model: `Gemini Nano Draft (ungrounded)`. Flagged with `isOnDeviceDraft = true`.
+   - **`CLOUD_FAILED_TEMPLATE`**: Active if cloud call fails or Gemini endpoint is unavailable and no local Nano is present. Model: `Offline Template (Cloud call failed)`. Egress bytes attempted are recorded honestly, cloud inference count is NOT incremented, and no fabricated citations are ever attached. Plan is flagged with `isTemplateFallback = true`.
 3. **Telemetry HUD:** Judges can tap `⚡ X | ☁️ Y` at any time to inspect live AICore status, download progress, App Check attestation, Remote Config parameters, and the rolling inference stream.
 
 ---
@@ -173,7 +186,8 @@ To verify that your Firebase backend is fully operational:
    - App Check is integrated (Play Integrity for release, Debug provider for testing). For judging, enforcement is in monitoring mode so the APK works with zero setup; the backend is protected by per-user rate limits and a budget cap, and enforcement will be enabled after judging.
    - Under "Build with your own Firebase project (optional enforcement)": optionally register your debug token under **Build** > **App Check** > **Apps** > `com.example.biobridge.preview` > **Debug tokens**.
 3. **Firebase Remote Config:**
-   - Publish `cloud_model_name` with value `gemini-2.0-flash` (or current GA model).
+   - Publish `cloud_model_name` with value `gemini-3.8-flash` (or current GA model).
+   - Candidate models resolved dynamically at runtime: `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-flash-latest`.
    - Publish `on_device_model_option` with value `STABLE`.
    - Publish `enable_search_grounding` with value `true`.
 

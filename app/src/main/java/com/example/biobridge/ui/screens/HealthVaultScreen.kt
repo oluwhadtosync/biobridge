@@ -417,7 +417,7 @@ fun PhiFirewallProofCard(
                     softWrap = false
                 )
                 Text(
-                    text = if (isOffline) "Queued Offline" else "Sent to Gemini 2.5",
+                    text = if (isOffline) "Queued Offline" else "Sent to Cloud Gemini (3.x Flash)",
                     color = SlateBody,
                     fontSize = 10.sp,
                     maxLines = 1,

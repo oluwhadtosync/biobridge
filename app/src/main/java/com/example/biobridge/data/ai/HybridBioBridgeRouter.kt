@@ -4,10 +4,14 @@ package com.example.biobridge.data.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.biobridge.BuildConfig
 import com.example.biobridge.data.model.GroundingSource
 import com.example.biobridge.data.model.TelemetryLog
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.ai.DownloadStatus
+import com.google.firebase.ai.FirebaseAI
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
@@ -30,6 +34,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
+import java.net.URL
+import java.net.HttpURLConnection
+import java.net.URI
+import org.json.JSONObject
+import org.json.JSONArray
 
 data class AiExecutionResult(
     val text: String,
@@ -41,7 +50,8 @@ data class AiExecutionResult(
     val isHardwareAccelerated: Boolean,
     val groundingSources: List<GroundingSource> = emptyList(),
     val cloudErrorMessage: String? = null,
-    val searchEntryPointContent: String? = null
+    val searchEntryPointContent: String? = null,
+    val isOnDeviceDraft: Boolean = false
 )
 
 class HybridBioBridgeRouter(private val context: Context? = null) {
@@ -72,6 +82,86 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
 
     private val _effectiveOnDeviceOption = MutableStateFlow("STABLE")
     val effectiveOnDeviceOption: StateFlow<String> = _effectiveOnDeviceOption.asStateFlow()
+
+    private var sessionCachedCloudModel: String? = null
+    private val _resolvedCloudModel = MutableStateFlow<String>(AiModels.DEFAULT_CLOUD_MODEL)
+    val resolvedCloudModel: StateFlow<String> = _resolvedCloudModel.asStateFlow()
+
+    fun cacheResolvedCloudModel(model: String) {
+        sessionCachedCloudModel = model
+        _resolvedCloudModel.value = model
+    }
+
+    fun getFirebaseAi(): FirebaseAI {
+        return Firebase.ai(backend = GenerativeBackend.googleAI())
+    }
+
+    suspend fun resolveActiveCloudModel(configuredModel: String? = null): String = withContext(Dispatchers.IO) {
+        sessionCachedCloudModel?.let { return@withContext it }
+
+        val candidates = AiModels.getCandidateList(configuredModel)
+
+        val firebaseAi = try {
+            getFirebaseAi()
+        } catch (e: Exception) {
+            null
+        }
+
+        if (firebaseAi == null) {
+            val fallback = candidates.first()
+            _resolvedCloudModel.value = fallback
+            return@withContext fallback
+        }
+
+        for (candidate in candidates) {
+            try {
+                val testModel = firebaseAi.generativeModel(
+                    modelName = candidate,
+                    generationConfig = generationConfig {
+                        maxOutputTokens = 256
+                    }
+                )
+                val resp = testModel.generateContent("Reply with OK")
+                Log.i(tag, "Successfully resolved active cloud model: $candidate")
+                sessionCachedCloudModel = candidate
+                _resolvedCloudModel.value = candidate
+                return@withContext candidate
+            } catch (stopEx: ResponseStoppedException) {
+                val reason = stopEx.response.candidates.firstOrNull()?.finishReason
+                if (reason == com.google.firebase.ai.type.FinishReason.MAX_TOKENS || stopEx.message?.contains("MAX_TOKENS") == true) {
+                    Log.i(tag, "Resolved active cloud model ($candidate) with finishReason MAX_TOKENS")
+                    sessionCachedCloudModel = candidate
+                    _resolvedCloudModel.value = candidate
+                    return@withContext candidate
+                }
+            } catch (e: Exception) {
+                val rawMsg = e.message ?: ""
+                val is404 = rawMsg.contains("not found", ignoreCase = true) || rawMsg.contains("404")
+                Log.w(tag, "Candidate $candidate check notice (is404=$is404): ${e.message}")
+                if (is404) {
+                    continue
+                }
+                val customKey = BuildConfig.GEMINI_API_KEY.trim()
+                if (customKey.isNotBlank()) {
+                    try {
+                        val pingRes = executeDirectRestCloudInference(candidate, "Reply with OK", false, 256)
+                        if (pingRes.text.isNotBlank()) {
+                            Log.i(tag, "Successfully resolved active cloud model via direct REST fallback: $candidate")
+                            sessionCachedCloudModel = candidate
+                            _resolvedCloudModel.value = candidate
+                            return@withContext candidate
+                        }
+                    } catch (restEx: Exception) {
+                        Log.w(tag, "Direct REST ping for candidate $candidate failed: ${restEx.message}")
+                    }
+                }
+            }
+        }
+
+        val fallback = candidates.first()
+        _resolvedCloudModel.value = fallback
+        fallback
+    }
 
     fun getOnDeviceModelOption(): OnDeviceModelOption {
         return when (onDeviceModelOptionString.uppercase()) {
@@ -109,7 +199,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         _effectiveOnDeviceOption.value = onDeviceModelOptionString.uppercase()
 
         try {
-            val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+            val firebaseAi = getFirebaseAi()
             var generativeModel = firebaseAi.generativeModel(
                 modelName = AiModels.DEFAULT_CLOUD_MODEL,
                 onDeviceConfig = OnDeviceConfig(
@@ -203,7 +293,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 Log.d(tag, "Initiating Gemini Nano download via firebase-ai-ondevice...")
                 _nanoStatus.value = "DOWNLOADING (0%)"
                 _nanoDownloadProgress.value = 0
-                val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                val firebaseAi = getFirebaseAi()
                 val onDeviceConfig = OnDeviceConfig(
                     mode = InferenceMode.PREFER_ON_DEVICE,
                     modelOption = getOnDeviceModelOption()
@@ -299,6 +389,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         val groundingSources = mutableListOf<GroundingSource>()
         var cloudExceptionMessage: String? = null
         var searchEntryPointContent: String? = null
+        var isOnDeviceDraft = false
 
         if (mode == InferenceMode.ONLY_ON_DEVICE) {
             // Re-check status cheaply before each ONLY_ON_DEVICE call
@@ -321,7 +412,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             if (freshStatus == "AVAILABLE") {
                 // Real Gemini Nano hardware inference
                 try {
-                    val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                    val firebaseAi = getFirebaseAi()
                     val onDeviceConfig = OnDeviceConfig(
                         mode = InferenceMode.ONLY_ON_DEVICE,
                         maxOutputTokens = maxTokens,
@@ -377,15 +468,16 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             } else {
                 val effectiveMode = if (isOffline && isNanoAvailable) InferenceMode.ONLY_ON_DEVICE else InferenceMode.PREFER_ON_DEVICE
                 var attemptedCloud = false
+                val effectiveCloudModel = if (!isOffline) resolveActiveCloudModel(cloudModelName) else cloudModelName
                 try {
-                    val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
+                    val firebaseAi = getFirebaseAi()
                     val onDeviceConfig = OnDeviceConfig(
                         mode = effectiveMode,
                         maxOutputTokens = maxTokens,
                         modelOption = getOnDeviceModelOption()
                     )
                     val generativeModel = firebaseAi.generativeModel(
-                        modelName = cloudModelName,
+                        modelName = effectiveCloudModel,
                         generationConfig = generationConfig {
                             responseMimeType = "text/plain"
                         },
@@ -409,7 +501,7 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                             isHardwareAccelerated = true
                             bytesSentToCloud = 0L
                         } else {
-                            reportedModelName = cloudModelName
+                            reportedModelName = effectiveCloudModel
                             isHardwareAccelerated = false
                             bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
                         }
@@ -428,71 +520,83 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                 }
             }
         } else {
-            // mode == ONLY_IN_CLOUD
-            bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
-            try {
-                val firebaseAi = Firebase.ai(backend = GenerativeBackend.googleAI())
-                var responseText = ""
-                var wasGrounded = false
-                var usedModelName = cloudModelName
+            // mode == PREFER_IN_CLOUD or ONLY_IN_CLOUD
+            val freshStatus = checkOnDeviceModelReadiness()
+            val isNanoAvailable = (freshStatus == "AVAILABLE")
 
-                if (enableGrounding) {
+            if (isOffline) {
+                // When offline, PREFER_IN_CLOUD generates an on-device draft with Nano if available, else template fallback
+                if (isNanoAvailable) {
                     try {
-                        val groundedModel = firebaseAi.generativeModel(
-                            modelName = cloudModelName,
+                        val firebaseAi = getFirebaseAi()
+                        val onDeviceConfig = OnDeviceConfig(
+                            mode = InferenceMode.ONLY_ON_DEVICE,
+                            maxOutputTokens = maxTokens ?: 4096,
+                            modelOption = getOnDeviceModelOption()
+                        )
+                        val generativeModel = firebaseAi.generativeModel(
+                            modelName = AiModels.DEFAULT_CLOUD_MODEL,
                             generationConfig = generationConfig {
                                 responseMimeType = "application/json"
-                                maxOutputTokens = maxTokens ?: 4096
                             },
-                            tools = listOf(Tool.googleSearch())
+                            onDeviceConfig = onDeviceConfig
                         )
-                        val response = groundedModel.generateContent(prompt)
-                        val rawOut = response.text ?: ""
-                        if (rawOut.isNotBlank()) {
-                            responseText = stripFences(rawOut)
-                            wasGrounded = true
-                            try {
-                                val candidate = response.candidates.firstOrNull()
-                                val metadata = candidate?.groundingMetadata
-                                metadata?.groundingChunks?.forEach { chunk ->
-                                    chunk.web?.let { web ->
-                                        groundingSources.add(
-                                            GroundingSource(
-                                                title = web.title ?: "Exercise Science Guideline",
-                                                uri = web.uri ?: "https://www.cdc.gov/physicalactivity",
-                                                domain = web.domain ?: "cdc.gov"
-                                            )
-                                        )
-                                    }
-                                }
-                                searchEntryPointContent = metadata?.searchEntryPoint?.renderedContent
-                            } catch (e: Exception) {
-                                Log.d(tag, "Grounding metadata parsing note: ${e.message}")
-                            }
+                        val response = generativeModel.generateContent(prompt)
+                        val out = response.text
+                        if (!out.isNullOrBlank()) {
+                            resultText = stripFences(out)
+                            actualSource = "ON_DEVICE"
+                            reportedModelName = "${getFormattedNanoName()} (on-device draft)"
+                            isHardwareAccelerated = true
+                            bytesSentToCloud = 0L
+                            isOnDeviceDraft = true
+                        } else {
+                            throw IllegalStateException("Empty draft plan from Nano")
                         }
-                    } catch (stopEx: ResponseStoppedException) {
-                        val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
-                        Log.w(tag, "ResponseStoppedException in grounded JSON call: FinishReason=$reason")
-                        cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
-                    } catch (groundingEx: Exception) {
-                        val gMsg = groundingEx.message ?: groundingEx.javaClass.simpleName
-                        Log.w(tag, "Grounding with Tool.googleSearch() & application/json failed ($gMsg). Retrying grounded without responseMimeType.")
-                        cloudExceptionMessage = "Grounding JSON failed ($gMsg) -> retrying plain grounded"
+                    } catch (e: Exception) {
+                        Log.w(tag, "Offline on-device draft plan failed ($e). Using template fallback.")
+                        val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
+                        resultText = fallback.text
+                        actualSource = "CLOUD_FAILED_TEMPLATE"
+                        reportedModelName = "Offline Template (Cloud call failed)"
+                        bytesSentToCloud = 0L
+                        isHardwareAccelerated = false
+                    }
+                } else {
+                    val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
+                    resultText = fallback.text
+                    actualSource = "CLOUD_FAILED_TEMPLATE"
+                    reportedModelName = "Offline Template (Cloud call failed)"
+                    bytesSentToCloud = 0L
+                    isHardwareAccelerated = false
+                }
+            } else {
+                // Online execution: resolve cloud candidate model and attempt grounded call
+                bytesSentToCloud = prompt.toByteArray(Charsets.UTF_8).size.toLong()
+                val effectiveCloudModel = resolveActiveCloudModel(cloudModelName)
+                try {
+                    val firebaseAi = getFirebaseAi()
+                    var responseText = ""
+                    var wasGrounded = false
+                    var usedModelName = effectiveCloudModel
+
+                    if (enableGrounding) {
                         try {
-                            val plainGroundedModel = firebaseAi.generativeModel(
-                                modelName = cloudModelName,
+                            val groundedModel = firebaseAi.generativeModel(
+                                modelName = effectiveCloudModel,
                                 generationConfig = generationConfig {
+                                    responseMimeType = "application/json"
                                     maxOutputTokens = maxTokens ?: 4096
                                 },
                                 tools = listOf(Tool.googleSearch())
                             )
-                            val plainResp = plainGroundedModel.generateContent(prompt)
-                            val plainText = plainResp.text ?: ""
-                            if (plainText.isNotBlank()) {
-                                responseText = stripFences(plainText)
+                            val response = groundedModel.generateContent(prompt)
+                            val rawOut = response.text ?: ""
+                            if (rawOut.isNotBlank()) {
+                                responseText = stripFences(rawOut)
                                 wasGrounded = true
                                 try {
-                                    val candidate = plainResp.candidates.firstOrNull()
+                                    val candidate = response.candidates.firstOrNull()
                                     val metadata = candidate?.groundingMetadata
                                     metadata?.groundingChunks?.forEach { chunk ->
                                         chunk.web?.let { web ->
@@ -510,61 +614,165 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
                                     Log.d(tag, "Grounding metadata parsing note: ${e.message}")
                                 }
                             }
-                        } catch (stopEx2: ResponseStoppedException) {
-                            val reason = stopEx2.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
-                            Log.w(tag, "ResponseStoppedException in plain grounded call: FinishReason=$reason")
+                        } catch (stopEx: ResponseStoppedException) {
+                            val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                            Log.w(tag, "ResponseStoppedException in grounded JSON call: FinishReason=$reason")
                             cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
-                        } catch (retryEx: Exception) {
-                            val rMsg = retryEx.message ?: retryEx.javaClass.simpleName
-                            Log.w(tag, "Plain grounded call failed ($rMsg). Falling back to ungrounded.")
-                            cloudExceptionMessage = "Grounding search failed ($rMsg) -> falling back ungrounded"
+                        } catch (groundingEx: Exception) {
+                            val gMsg = groundingEx.message ?: groundingEx.javaClass.simpleName
+                            Log.w(tag, "Grounding with Tool.googleSearch() & application/json failed ($gMsg). Retrying grounded without responseMimeType.")
+                            cloudExceptionMessage = "Grounding JSON failed ($gMsg) -> retrying plain grounded"
+                            try {
+                                val plainGroundedModel = firebaseAi.generativeModel(
+                                    modelName = effectiveCloudModel,
+                                    generationConfig = generationConfig {
+                                        maxOutputTokens = maxTokens ?: 4096
+                                    },
+                                    tools = listOf(Tool.googleSearch())
+                                )
+                                val plainResp = plainGroundedModel.generateContent(prompt)
+                                val plainText = plainResp.text ?: ""
+                                if (plainText.isNotBlank()) {
+                                    responseText = stripFences(plainText)
+                                    wasGrounded = true
+                                    try {
+                                        val candidate = plainResp.candidates.firstOrNull()
+                                        val metadata = candidate?.groundingMetadata
+                                        metadata?.groundingChunks?.forEach { chunk ->
+                                            chunk.web?.let { web ->
+                                                groundingSources.add(
+                                                    GroundingSource(
+                                                        title = web.title ?: "Exercise Science Guideline",
+                                                        uri = web.uri ?: "https://www.cdc.gov/physicalactivity",
+                                                        domain = web.domain ?: "cdc.gov"
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        searchEntryPointContent = metadata?.searchEntryPoint?.renderedContent
+                                    } catch (e: Exception) {
+                                        Log.d(tag, "Grounding metadata parsing note: ${e.message}")
+                                    }
+                                }
+                            } catch (stopEx2: ResponseStoppedException) {
+                                val reason = stopEx2.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                                Log.w(tag, "ResponseStoppedException in plain grounded call: FinishReason=$reason")
+                                cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
+                            } catch (retryEx: Exception) {
+                                val rMsg = retryEx.message ?: retryEx.javaClass.simpleName
+                                Log.w(tag, "Plain grounded call failed ($rMsg). Falling back to ungrounded.")
+                                cloudExceptionMessage = "Grounding search failed ($rMsg) -> falling back ungrounded"
+                            }
+                        }
+                    }
+
+                    if (responseText.isBlank()) {
+                        // Retry once without tools (ungrounded)
+                        try {
+                            val ungroundedModel = firebaseAi.generativeModel(
+                                modelName = effectiveCloudModel,
+                                generationConfig = generationConfig {
+                                    responseMimeType = "application/json"
+                                    maxOutputTokens = maxTokens ?: 4096
+                                },
+                                tools = emptyList()
+                            )
+                            val response = ungroundedModel.generateContent(prompt)
+                            responseText = response.text ?: ""
+                            wasGrounded = false
+                            groundingSources.clear()
+                            searchEntryPointContent = null
+                            if (enableGrounding) {
+                                usedModelName = "$effectiveCloudModel (ungrounded)"
+                            }
+                        } catch (stopEx: ResponseStoppedException) {
+                            val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
+                            Log.w(tag, "ResponseStoppedException in ungrounded call: FinishReason=$reason")
+                            cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
+                        }
+                    }
+
+                    if (responseText.isBlank()) {
+                        throw IllegalStateException("Empty response returned from cloud model")
+                    }
+                    resultText = responseText
+                    actualSource = "IN_CLOUD"
+                    reportedModelName = usedModelName
+                } catch (e: Exception) {
+                    val errorClass = e.javaClass.simpleName
+                    val errorMsg = "$errorClass: ${e.message ?: "Unknown error"}"
+                    Log.w(tag, "Cloud inference exception via Firebase.ai ($errorMsg). Trying direct REST cloud fallback.")
+
+                    var directRestSucceeded = false
+                    val customKey = BuildConfig.GEMINI_API_KEY.trim()
+                    if (customKey.isNotBlank()) {
+                        try {
+                            val directRes = executeDirectRestCloudInference(
+                                modelName = effectiveCloudModel,
+                                prompt = prompt,
+                                enableGrounding = enableGrounding,
+                                maxTokens = maxTokens
+                            )
+                            if (directRes.text.isNotBlank()) {
+                                resultText = directRes.text
+                                actualSource = "IN_CLOUD"
+                                reportedModelName = if (directRes.wasGrounded) effectiveCloudModel else "$effectiveCloudModel (ungrounded)"
+                                groundingSources.clear()
+                                groundingSources.addAll(directRes.sources)
+                                searchEntryPointContent = directRes.searchEntryPoint
+                                directRestSucceeded = true
+                                Log.i(tag, "Direct REST cloud fallback succeeded with ${directRes.sources.size} citations.")
+                            }
+                        } catch (restEx: Exception) {
+                            Log.w(tag, "Direct REST cloud fallback also failed: ${restEx.message}")
+                        }
+                    }
+
+                    if (!directRestSucceeded) {
+                        // If cloud failed but Nano is AVAILABLE, generate an on-device draft
+                        var nanoDraftSucceeded = false
+                        if (isNanoAvailable) {
+                            try {
+                                val firebaseAi = getFirebaseAi()
+                                val onDeviceConfig = OnDeviceConfig(
+                                    mode = InferenceMode.ONLY_ON_DEVICE,
+                                    maxOutputTokens = maxTokens ?: 4096,
+                                    modelOption = getOnDeviceModelOption()
+                                )
+                                val generativeModel = firebaseAi.generativeModel(
+                                    modelName = effectiveCloudModel,
+                                    generationConfig = generationConfig {
+                                        responseMimeType = "application/json"
+                                    },
+                                    onDeviceConfig = onDeviceConfig
+                                )
+                                val response = generativeModel.generateContent(prompt)
+                                val out = response.text
+                                if (!out.isNullOrBlank()) {
+                                    resultText = stripFences(out)
+                                    actualSource = "ON_DEVICE"
+                                    reportedModelName = "${getFormattedNanoName()} (on-device draft)"
+                                    isHardwareAccelerated = true
+                                    isOnDeviceDraft = true
+                                    nanoDraftSucceeded = true
+                                    Log.i(tag, "Cloud call failed; successfully drafted ungrounded plan on Gemini Nano.")
+                                }
+                            } catch (nanoEx: Exception) {
+                                Log.w(tag, "On-device draft fallback on Nano failed: ${nanoEx.message}")
+                            }
+                        }
+
+                        if (!nanoDraftSucceeded) {
+                            val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
+                            resultText = fallback.text
+                            actualSource = "CLOUD_FAILED_TEMPLATE"
+                            reportedModelName = "Offline Template (Cloud call failed)"
+                            bytesSentToCloud = (if (fallbackInput.isNotBlank()) fallbackInput else prompt).toByteArray(Charsets.UTF_8).size.toLong()
+                            groundingSources.clear()
+                            cloudExceptionMessage = errorMsg
                         }
                     }
                 }
-
-                if (responseText.isBlank()) {
-                    // Retry once without tools (ungrounded) or execute ungrounded directly
-                    try {
-                        val ungroundedModel = firebaseAi.generativeModel(
-                            modelName = cloudModelName,
-                            generationConfig = generationConfig {
-                                responseMimeType = "application/json"
-                                maxOutputTokens = maxTokens ?: 4096
-                            },
-                            tools = emptyList()
-                        )
-                        val response = ungroundedModel.generateContent(prompt)
-                        responseText = response.text ?: ""
-                        wasGrounded = false
-                        groundingSources.clear()
-                        searchEntryPointContent = null
-                        if (enableGrounding) {
-                            usedModelName = "$cloudModelName (ungrounded)"
-                        }
-                    } catch (stopEx: ResponseStoppedException) {
-                        val reason = stopEx.response.candidates.firstOrNull()?.finishReason?.name ?: "UNKNOWN"
-                        Log.w(tag, "ResponseStoppedException in ungrounded call: FinishReason=$reason")
-                        cloudExceptionMessage = "ResponseStoppedException: FinishReason=$reason"
-                    }
-                }
-
-                if (responseText.isBlank()) {
-                    throw IllegalStateException("Empty response returned from cloud model")
-                }
-                resultText = responseText
-                actualSource = "IN_CLOUD"
-                reportedModelName = usedModelName
-            } catch (e: Exception) {
-                val errorClass = e.javaClass.simpleName
-                val errorMsg = "$errorClass: ${e.message ?: "Unknown error"}"
-                Log.w(tag, "Cloud inference exception ($errorMsg). Using deterministic offline template.")
-                val fallback = executeFallbackEngine(taskType, fallbackInput, enableGrounding)
-                resultText = fallback.text
-                actualSource = "CLOUD_FAILED_TEMPLATE"
-                reportedModelName = "Offline Template (Cloud call failed)"
-                bytesSentToCloud = (if (fallbackInput.isNotBlank()) fallbackInput else prompt).toByteArray(Charsets.UTF_8).size.toLong()
-                groundingSources.clear()
-                cloudExceptionMessage = errorMsg
             }
         }
 
@@ -597,8 +805,9 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         val requestedModeStr = when (mode) {
             InferenceMode.ONLY_ON_DEVICE -> "ONLY_ON_DEVICE"
             InferenceMode.PREFER_ON_DEVICE -> "PREFER_ON_DEVICE"
+            InferenceMode.PREFER_IN_CLOUD -> "PREFER_IN_CLOUD"
             InferenceMode.ONLY_IN_CLOUD -> "ONLY_IN_CLOUD"
-            else -> "PREFER_ON_DEVICE"
+            else -> mode.toString()
         }
 
         val log = TelemetryLog(
@@ -627,7 +836,8 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
             isHardwareAccelerated = isHardwareAccelerated,
             groundingSources = groundingSources,
             cloudErrorMessage = cloudExceptionMessage,
-            searchEntryPointContent = searchEntryPointContent
+            searchEntryPointContent = searchEntryPointContent,
+            isOnDeviceDraft = isOnDeviceDraft
         )
     }
 
@@ -1014,4 +1224,100 @@ class HybridBioBridgeRouter(private val context: Context? = null) {
         )
         _telemetryLogs.value = (listOf(log) + _telemetryLogs.value).take(50)
     }
+
+    private suspend fun executeDirectRestCloudInference(
+        modelName: String,
+        prompt: String,
+        enableGrounding: Boolean,
+        maxTokens: Int?
+    ): CloudInferenceResult = withContext(Dispatchers.IO) {
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("No GEMINI_API_KEY available for direct REST fallback")
+        }
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.doOutput = true
+
+        val jsonBody = JSONObject()
+        val contentsArray = JSONArray()
+        val contentObj = JSONObject()
+        val partsArray = JSONArray()
+        val partObj = JSONObject()
+        partObj.put("text", prompt)
+        partsArray.put(partObj)
+        contentObj.put("parts", partsArray)
+        contentsArray.put(contentObj)
+        jsonBody.put("contents", contentsArray)
+
+        val genConfig = JSONObject()
+        genConfig.put("responseMimeType", "application/json")
+        genConfig.put("maxOutputTokens", maxTokens ?: 4096)
+        jsonBody.put("generationConfig", genConfig)
+
+        if (enableGrounding) {
+            val toolsArray = JSONArray()
+            val toolObj = JSONObject()
+            toolObj.put("googleSearch", JSONObject())
+            toolsArray.put(toolObj)
+            jsonBody.put("tools", toolsArray)
+        }
+
+        conn.outputStream.use { os ->
+            os.write(jsonBody.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val code = conn.responseCode
+        val responseStr = if (code in 200..299) {
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } else {
+            val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            throw java.io.IOException("HTTP $code: $err")
+        }
+
+        val root = JSONObject(responseStr)
+        val candidates = root.optJSONArray("candidates")
+        val firstCand = candidates?.optJSONObject(0) ?: throw IllegalStateException("No candidate returned in REST response")
+        val parts = firstCand.optJSONObject("content")?.optJSONArray("parts")
+        val rawText = parts?.optJSONObject(0)?.optString("text") ?: ""
+
+        val sources = mutableListOf<GroundingSource>()
+        val groundingMeta = firstCand.optJSONObject("groundingMetadata")
+        val chunks = groundingMeta?.optJSONArray("groundingChunks")
+        if (chunks != null) {
+            for (i in 0 until chunks.length()) {
+                val chunk = chunks.optJSONObject(i)
+                val web = chunk?.optJSONObject("web")
+                if (web != null) {
+                    val title = web.optString("title", "Clinical Guidelines Source")
+                    val uri = web.optString("uri", "https://www.cdc.gov/physicalactivity")
+                    val domain = try {
+                        URI(uri).host ?: "health.gov"
+                    } catch (e: Exception) {
+                        "health.gov"
+                    }
+                    sources.add(GroundingSource(title = title, uri = uri, domain = domain))
+                }
+            }
+        }
+        val searchEntryPoint = groundingMeta?.optJSONObject("searchEntryPoint")?.optString("renderedContent")
+
+        CloudInferenceResult(
+            text = stripFences(rawText),
+            sources = sources,
+            searchEntryPoint = searchEntryPoint,
+            wasGrounded = sources.isNotEmpty() || enableGrounding
+        )
+    }
+
+    private data class CloudInferenceResult(
+        val text: String,
+        val sources: List<GroundingSource>,
+        val searchEntryPoint: String?,
+        val wasGrounded: Boolean
+    )
 }

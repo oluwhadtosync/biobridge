@@ -1,7 +1,7 @@
 # BioBridge v1.0.0-preview (#BuildHybridAI Hackathon Release)
 
 ### 🚀 Zero-Leak Health Constraint Firewall & Offline Adaptive Fitness Coach
-Built with **Firebase AI Logic**, **Gemini Nano**, and **Cloud Gemini 2.0 Flash**.
+Built with **Firebase AI Logic**, **Gemini Nano**, and **Gemini 3.x Flash (resolved at runtime, default gemini-3.8-flash)**.
 
 ---
 
@@ -35,15 +35,19 @@ adb install -r app-debug.apk
    - Automatic download trigger on compatible Pixel 8/9 and Galaxy S24 hardware.
    - Real-time download progress bar in Today screen banner and Telemetry HUD.
    - "Retry / Download Gemini Nano" button in the Telemetry HUD.
-2. **Flexible Hybrid Orchestration (`PREFER_ON_DEVICE`):**
-   - New **Coach Insight** feature uses `InferenceMode.PREFER_ON_DEVICE` to dynamically balance on-device vs cloud execution for non-PHI routines.
-3. **100% Honest Telemetry:**
+2. **Flexible Hybrid Orchestration & Dual-Brain Routing:**
+   - **Brain 1B (Morning Readiness):** Switched to `PREFER_ON_DEVICE` with local pre-scrubbing of user flare notes (0B egress on local fallback).
+   - **Brain 2 (Weekly Plan):** Uses `PREFER_IN_CLOUD`. If offline or cloud calls fail while Gemini Nano is available, it gracefully generates an ungrounded on-device draft (`isOnDeviceDraft = true`) badged "On-device draft · will be re-grounded online" and queues for online re-grounding.
+   - **Brain 3 (Coach Insight):** Automatically runs after check-in and plan adaptation (`PREFER_ON_DEVICE`).
+3. **Dynamic Cloud Model Resolution:**
+   - Ordered candidate list (`gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-flash-latest`) pinged at startup/diagnostics, caching the first successful endpoint for the session and skipping 404/not found errors.
+4. **100% Honest Telemetry:**
    - Telemetry HUD accurately records `ON_DEVICE`, `IN_CLOUD`, `LOCAL_FALLBACK`, and `CLOUD_FAILED_TEMPLATE`.
    - Never attaches fabricated AHA/CDC citations when offline or when cloud calls fail.
    - Shows exact latency (ms) and egress byte count (0B for all PHI tasks).
-4. **4-Day Adaptive Routine Harmonization:**
+5. **4-Day Adaptive Routine Harmonization:**
    - Unified 4-day training schedule aligned with Remote Config defaults.
-5. **Universal Build Support:**
+6. **Universal Build Support:**
    - Clean, standard Gradle 8.14.3 wrapper.
    - No machine-specific paths or hardcoded developer secrets.
    - Proguard keep rules included for release verification.

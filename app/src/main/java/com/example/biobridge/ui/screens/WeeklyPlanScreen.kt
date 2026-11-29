@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -77,6 +78,12 @@ fun WeeklyPlanScreen(
     val isOffline by viewModel.isOffline.collectAsState()
     val context = LocalContext.current
 
+    val isActuallyDraft = plan?.isOnDeviceDraft == true ||
+        plan?.cloudModelUsed?.contains("draft", ignoreCase = true) == true
+    val isActuallyFallback = plan?.isTemplateFallback == true ||
+        plan?.cloudModelUsed?.contains("Template", ignoreCase = true) == true ||
+        plan?.cloudModelUsed?.contains("Cloud call failed", ignoreCase = true) == true
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -102,10 +109,10 @@ fun WeeklyPlanScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (plan?.isTemplateFallback == true) {
-                            "Brain 2 · Offline Template (Cloud call failed)"
-                        } else {
-                            "Brain 2 · Cloud Gemini + Google Search Grounding"
+                        text = when {
+                            isActuallyDraft -> "Brain 2 · On-Device Gemini Nano Draft"
+                            isActuallyFallback -> "Brain 2 · Offline Template (Cloud call failed)"
+                            else -> "Brain 2 · Cloud Gemini + Google Search Grounding"
                         },
                         color = SlateBody,
                         fontSize = 12.sp,
@@ -113,10 +120,10 @@ fun WeeklyPlanScreen(
                         lineHeight = 16.sp
                     )
                 }
-                if (plan?.isTemplateFallback == true) {
-                    HybridAiBadge(type = BadgeType.CLOUD_FAILED_TEMPLATE)
-                } else {
-                    HybridAiBadge(type = BadgeType.IN_CLOUD_GEMINI)
+                when {
+                    isActuallyDraft -> HybridAiBadge(type = BadgeType.ON_DEVICE_DRAFT)
+                    isActuallyFallback -> HybridAiBadge(type = BadgeType.CLOUD_FAILED_TEMPLATE)
+                    else -> HybridAiBadge(type = BadgeType.IN_CLOUD_GEMINI)
                 }
             }
         }
@@ -175,7 +182,39 @@ fun WeeklyPlanScreen(
 
         // Plan Summary Card
         plan?.let { currentPlan ->
-            if (currentPlan.isTemplateFallback) {
+            val isCurrentDraft = currentPlan.isOnDeviceDraft ||
+                currentPlan.cloudModelUsed.contains("draft", ignoreCase = true)
+            val isCurrentFallback = currentPlan.isTemplateFallback ||
+                currentPlan.cloudModelUsed.contains("Template", ignoreCase = true) ||
+                currentPlan.cloudModelUsed.contains("Cloud call failed", ignoreCase = true)
+
+            if (isCurrentDraft) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MintWash, RoundedCornerShape(10.dp))
+                            .border(1.dp, MintBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Bolt,
+                                contentDescription = null,
+                                tint = ForestEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "On-device draft · will be re-grounded online",
+                                color = ForestEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else if (isCurrentFallback) {
                 item {
                     Box(
                         modifier = Modifier
@@ -264,6 +303,12 @@ fun WeeklyPlanScreen(
                         color = SlateBody,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
+                    )
+                    Text(
+                        text = "Engine / Model: ${currentPlan.cloudModelUsed}",
+                        color = SlateBody,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
 
                     // Clickable Google Search Grounding Sources (or explicit absence)
