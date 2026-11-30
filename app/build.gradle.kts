@@ -17,11 +17,6 @@ if (localPropsFile.exists()) {
     localProps.load(localPropsFile.inputStream())
 }
 val appCheckDebugSecret = localProps.getProperty("FIREBASE_APPCHECK_DEBUG_SECRET") ?: ""
-val secretFile = File(System.getProperty("user.home"), ".secrets/GEMINI_API_KEY")
-val secretKey = if (secretFile.exists()) secretFile.readText().trim() else ""
-val envKey = System.getenv("GEMINI_API_KEY") ?: ""
-val propKey = localProps.getProperty("GEMINI_API_KEY") ?: ""
-val geminiApiKey = listOf(propKey, envKey, secretKey).firstOrNull { it.isNotBlank() } ?: ""
 
 android {
     namespace = "com.example.biobridge"
@@ -36,7 +31,6 @@ android {
         versionName = "1.0.0"
         manifestPlaceholders["appLabel"] = "BioBridge"
         buildConfigField("String", "FIREBASE_APPCHECK_DEBUG_SECRET", "\"$appCheckDebugSecret\"")
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
     }
 
     buildTypes {

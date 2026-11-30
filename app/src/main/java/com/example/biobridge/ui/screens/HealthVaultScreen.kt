@@ -40,7 +40,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.biobridge.data.ai.AiModels
 import com.example.biobridge.data.model.MovementConstraintVector
+import com.example.biobridge.data.model.WorkoutPlan
 import com.example.biobridge.ui.components.BadgeType
 import com.example.biobridge.ui.components.HybridAiBadge
 import com.example.biobridge.ui.theme.AlabasterBg
@@ -72,12 +74,14 @@ fun HealthVaultScreen(
     val isScrubbing by viewModel.isScrubbing.collectAsState()
     val isGeneratingPlan by viewModel.isGeneratingPlan.collectAsState()
     val isOffline by viewModel.isOffline.collectAsState()
+    val workoutPlan by viewModel.workoutPlan.collectAsState()
+    val resolvedCloudModel by viewModel.resolvedCloudModel.collectAsState()
 
     var rawInput by remember { mutableStateOf(healthProfile.rawHealthNotes) }
     LaunchedEffect(healthProfile.rawHealthNotes) {
         rawInput = healthProfile.rawHealthNotes
     }
-    val json = remember { Json { prettyPrint = true; encodeDefaults = true } }
+    val json = remember { Json { prettyPrint = true; encodeDefaults = true; explicitNulls = true } }
 
     LazyColumn(
         modifier = modifier
@@ -216,7 +220,9 @@ fun HealthVaultScreen(
                         rawText = rawInput,
                         vector = vector,
                         vectorJson = json.encodeToString(vector),
-                        isOffline = isOffline
+                        isOffline = isOffline,
+                        workoutPlan = workoutPlan,
+                        resolvedCloudModel = resolvedCloudModel
                     )
                 }
             }
@@ -320,8 +326,20 @@ fun PhiFirewallProofCard(
     rawText: String,
     vector: MovementConstraintVector,
     vectorJson: String,
-    isOffline: Boolean
+    isOffline: Boolean,
+    workoutPlan: WorkoutPlan? = null,
+    resolvedCloudModel: String = AiModels.DEFAULT_CLOUD_MODEL
 ) {
+    val isNano = vector.detectionSource.contains("Gemini Nano", ignoreCase = true)
+    val cloudStateText = when {
+        isOffline -> "Queued offline"
+        workoutPlan?.isTemplateFallback == true || !workoutPlan?.cloudErrorMessage.isNullOrBlank() -> {
+            val shortError = workoutPlan?.cloudErrorMessage?.take(28) ?: "cloud unavailable"
+            "Not sent — cloud failed ($shortError)"
+        }
+        else -> "Sent to $resolvedCloudModel"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -345,14 +363,14 @@ fun PhiFirewallProofCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Side-by-side local verification before cloud dispatch",
+                    text = "Side-by-side local verification before cloud dispatch (${vector.localLatencyMs} ms)",
                     color = SlateBody,
                     fontSize = 12.sp,
                     maxLines = 2,
                     lineHeight = 16.sp
                 )
             }
-            HybridAiBadge(type = BadgeType.ON_DEVICE_NANO)
+            HybridAiBadge(type = if (isNano) BadgeType.ON_DEVICE_NANO else BadgeType.LOCAL_RULES)
         }
 
         // Side-by-side cards
@@ -417,7 +435,7 @@ fun PhiFirewallProofCard(
                     softWrap = false
                 )
                 Text(
-                    text = if (isOffline) "Queued Offline" else "Sent to Cloud Gemini (3.x Flash)",
+                    text = cloudStateText,
                     color = SlateBody,
                     fontSize = 10.sp,
                     maxLines = 1,

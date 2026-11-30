@@ -328,7 +328,6 @@ fun TelemetryHudSheet(
 
                     HudRow("readiness_scale_down_threshold", "${config.readinessScaleDownThreshold}", ForestEmerald)
                     HudRow("cloud_model_name", config.cloudModelName, RoyalCobalt)
-                    HudRow("enable_search_grounding", "${config.enableSearchGrounding}", ForestEmerald)
                     HudRow("on_device_model_option", config.onDeviceModelOption, RoyalCobalt)
                     HudRow("default_weekly_days", "${config.defaultWeeklyDays} days", CharcoalInk)
                 }

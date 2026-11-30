@@ -6,11 +6,7 @@
     </entry>
     <entry>
         <key>cloud_model_name</key>
-        <value>gemini-3.8-flash</value>
-    </entry>
-    <entry>
-        <key>enable_search_grounding</key>
-        <value>true</value>
+        <value>gemini-flash-latest</value>
     </entry>
     <entry>
         <key>on_device_model_option</key>

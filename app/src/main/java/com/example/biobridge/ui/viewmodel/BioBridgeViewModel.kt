@@ -26,7 +26,7 @@ class BioBridgeViewModel(
     private val app: BioBridgeApp = BioBridgeApp.instance
 ) : ViewModel() {
     private val tag = "BioBridgeViewModel"
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true; explicitNulls = true }
 
     val healthProfile: StateFlow<LocalHealthProfile> = app.localVaultRepository.healthProfile
     val latestCheckIn: StateFlow<DailyCheckIn?> = app.localVaultRepository.latestCheckIn
@@ -120,6 +120,9 @@ class BioBridgeViewModel(
     private val _workoutPlan = MutableStateFlow<WorkoutPlan?>(null)
     val workoutPlan: StateFlow<WorkoutPlan?> = _workoutPlan.asStateFlow()
 
+    private val _planGenerationError = MutableStateFlow<String?>(null)
+    val planGenerationError: StateFlow<String?> = _planGenerationError.asStateFlow()
+
     private val _isScrubbing = MutableStateFlow(false)
     val isScrubbing: StateFlow<Boolean> = _isScrubbing.asStateFlow()
 
@@ -149,10 +152,19 @@ class BioBridgeViewModel(
         viewModelScope.launch {
             app.remoteConfigManager.forceFetchAndActivate()
             app.hybridRouter.checkOnDeviceModelReadiness()
-            // Observe remote workout plan updates
+            // Observe remote workout plan updates (ignoring and cleaning any stale fallback templates)
             app.firestorePlanRepository.observeLatestWorkoutPlan().collect { plan ->
                 if (plan != null) {
-                    _workoutPlan.value = plan
+                    val isStaleTemplate = plan.isTemplateFallback ||
+                        plan.cloudModelUsed.contains("Template", ignoreCase = true) ||
+                        plan.weekTitle.contains("Adaptive Joint-Preserving Metabolic & Mobility Plan", ignoreCase = true)
+                    if (isStaleTemplate) {
+                        Log.w(tag, "Ignoring and removing obsolete fallback template plan from Firestore: ${plan.id}")
+                        app.firestorePlanRepository.deleteWorkoutPlan(plan.id)
+                        _workoutPlan.value = null
+                    } else {
+                        _workoutPlan.value = plan
+                    }
                 }
             }
         }
@@ -276,27 +288,86 @@ class BioBridgeViewModel(
                 // 4. Brain 2 — Grounded Exercise-Science Planner (PREFER_IN_CLOUD) or Offline Draft / Queue
                 val offlineEffective = isOffline.value
                 _isGeneratingPlan.value = true
-                val plan = app.cloudPlannerService.generateGroundedPlan(
-                    vector = vector,
-                    cloudModelName = config.cloudModelName,
-                    enableGrounding = config.enableSearchGrounding,
-                    isOffline = offlineEffective
-                )
-                _workoutPlan.value = plan
-                app.firestorePlanRepository.saveWorkoutPlan(plan)
-                generateCoachExplanation()
+                _planGenerationError.value = null
 
-                // Keep pending queue if offline, on-device draft, or template fallback so it re-grounds online
-                if (offlineEffective || plan.isOnDeviceDraft || plan.isTemplateFallback) {
-                    val vectorJson = json.encodeToString(vector)
-                    app.localVaultRepository.enqueuePendingPlan(vectorJson)
-                    Log.d(tag, "Enqueued plan request to pending queue for online re-grounding (isOffline=$offlineEffective, isDraft=${plan.isOnDeviceDraft}, isFallback=${plan.isTemplateFallback}).")
+                try {
+                    val plan = app.cloudPlannerService.generateGroundedPlan(
+                        vector = vector,
+                        cloudModelName = config.cloudModelName,
+                        isOffline = offlineEffective
+                    )
+                    _workoutPlan.value = plan
+                    _planGenerationError.value = null
+                    app.firestorePlanRepository.saveWorkoutPlan(plan)
+                    generateCoachExplanation()
+
+                    // Keep pending queue if offline or on-device draft so it syncs cloud plan online
+                    if (offlineEffective || plan.isOnDeviceDraft) {
+                        val vectorJson = json.encodeToString(vector)
+                        app.localVaultRepository.enqueuePendingPlan(vectorJson)
+                        Log.d(tag, "Enqueued plan request to pending queue for online sync (isOffline=$offlineEffective, isDraft=${plan.isOnDeviceDraft}).")
+                    }
+                } catch (planEx: Exception) {
+                    val errorDesc = com.example.biobridge.data.ai.describeError(planEx)
+                    Log.e(tag, "Plan generation failed: $errorDesc")
+                    _planGenerationError.value = errorDesc
+                    _workoutPlan.value = null
                 }
             } catch (e: Exception) {
-                Log.e(tag, "Scrub and build plan failed: ${e.message}")
+                val errorDesc = com.example.biobridge.data.ai.describeError(e)
+                Log.e(tag, "Scrub and build plan failed: $errorDesc")
+                _planGenerationError.value = errorDesc
+                _workoutPlan.value = null
             } finally {
                 _isScrubbing.value = false
                 _isGeneratingPlan.value = false
+            }
+        }
+    }
+
+    fun retryGeneratePlan() {
+        val vector = _activeVector.value
+        viewModelScope.launch {
+            if (vector != null) {
+                _isGeneratingPlan.value = true
+                _planGenerationError.value = null
+                try {
+                    val config = app.remoteConfigManager.configState.value
+                    val plan = app.cloudPlannerService.generateGroundedPlan(
+                        vector = vector,
+                        cloudModelName = config.cloudModelName,
+                        isOffline = isOffline.value
+                    )
+                    _workoutPlan.value = plan
+                    _planGenerationError.value = null
+                    app.firestorePlanRepository.saveWorkoutPlan(plan)
+                    generateCoachExplanation()
+                } catch (e: Exception) {
+                    val errorDesc = com.example.biobridge.data.ai.describeError(e)
+                    Log.e(tag, "Retry plan generation failed: $errorDesc")
+                    _planGenerationError.value = errorDesc
+                    _workoutPlan.value = null
+                } finally {
+                    _isGeneratingPlan.value = false
+                }
+            } else {
+                val profileNotes = app.localVaultRepository.healthProfile.value.rawHealthNotes
+                if (profileNotes.isNotBlank()) {
+                    scrubAndBuildPlan(profileNotes)
+                } else {
+                    _planGenerationError.value = "No active health profile or constraint vector found. Please complete your health profile first."
+                }
+            }
+        }
+    }
+
+    fun deleteWorkoutPlan(planId: String? = null) {
+        viewModelScope.launch {
+            val targetId = planId ?: _workoutPlan.value?.id
+            _workoutPlan.value = null
+            _planGenerationError.value = null
+            if (!targetId.isNullOrBlank()) {
+                app.firestorePlanRepository.deleteWorkoutPlan(targetId)
             }
         }
     }

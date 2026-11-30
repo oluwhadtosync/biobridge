@@ -37,6 +37,7 @@ enum class BadgeType {
     ON_DEVICE_DRAFT,
     IN_CLOUD_GEMINI,
     LOCAL_RULE_FALLBACK,
+    LOCAL_RULES,
     WARNING_SCALED_DOWN,
     RED_FLAG_SAFETY_STOP,
     CLOUD_FAILED_TEMPLATE
@@ -72,6 +73,12 @@ fun HybridAiBadge(
             MutedStone,
             BorderMist,
             "LOCAL_FALLBACK"
+        )
+        BadgeType.LOCAL_RULES -> BadgeStyle(
+            SoftMist,
+            MutedStone,
+            BorderMist,
+            "LOCAL RULES"
         )
         BadgeType.WARNING_SCALED_DOWN -> BadgeStyle(
             AmberWash,

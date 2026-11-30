@@ -43,8 +43,8 @@ fun TelemetryPill(
             .background(SoftMist, RoundedCornerShape(20.dp))
             .border(1.dp, BorderMist, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -103,7 +103,7 @@ fun ProfilePill(
             .background(SoftMist, RoundedCornerShape(20.dp))
             .border(1.dp, BorderMist, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

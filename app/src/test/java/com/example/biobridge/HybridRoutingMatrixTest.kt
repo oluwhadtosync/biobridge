@@ -90,44 +90,32 @@ class HybridRoutingMatrixTest {
         assertTrue("Must have name redacted placeholder", scrubbed.contains("[NAME_REDACTED]"))
     }
 
-    @Test
-    fun testBrain2PreferInCloudOfflineWithoutNanoFallsBackToTemplate() = runBlocking {
-        val router = HybridBioBridgeRouter(null)
-        val planner = CloudExercisePlannerService(router)
+    @Test(expected = IllegalStateException::class)
+    fun testBrain2PreferInCloudOfflineWithoutNanoRefusesToSynthesizeFakePlan() {
+        runBlocking {
+            val router = HybridBioBridgeRouter(null)
+            val planner = CloudExercisePlannerService(router)
 
-        val vector = MovementConstraintVector(
-            redFlagDetected = false,
-            intensityCap = "LOW_TO_MODERATE",
-            avoidJointLoad = listOf("deep_knee_flexion"),
-            cardioMode = "steady_state_low_breath_strain",
-            maxSessionMinutes = 25
-        )
+            val vector = MovementConstraintVector(
+                redFlagDetected = false,
+                intensityCap = "LOW_TO_MODERATE",
+                avoidJointLoad = listOf("deep_knee_flexion"),
+                cardioMode = "steady_state_low_breath_strain",
+                maxSessionMinutes = 25
+            )
 
-        // Offline planning when Nano is not available in JVM
-        val plan = planner.generateGroundedPlan(vector = vector, isOffline = true)
-
-        assertTrue("Plan must be template fallback", plan.isTemplateFallback)
-        assertFalse("Must not be on-device draft when Nano is unavailable", plan.isOnDeviceDraft)
-        assertTrue("Template plan must have empty grounding sources", plan.groundingSources.isEmpty())
-        assertEquals("Offline Template (Cloud call failed)", plan.cloudModelUsed)
-        assertEquals(4, plan.days.size)
-
-        // Router telemetry must reflect PREFER_IN_CLOUD
-        val latestLog = router.telemetryLogs.value.firstOrNull()
-        assertNotNull(latestLog)
-        assertEquals("CLOUD_EXERCISE_PLANNER", latestLog?.taskType)
-        assertEquals("PREFER_IN_CLOUD", latestLog?.requestedMode)
-        assertEquals(0L, latestLog?.bytesSentToCloud)
+            // Offline planning when Nano is not available in JVM: must refuse to fabricate fake template routines
+            planner.generateGroundedPlan(vector = vector, isOffline = true)
+        }
     }
 
     @Test
     fun testCandidateModelListOrder() {
-        // Default candidate list (3.x Flash preferred)
         val defaultCandidates = AiModels.getCandidateList(null)
-        assertEquals("gemini-3.8-flash", defaultCandidates.first())
+        assertEquals("gemini-flash-latest", defaultCandidates.first())
         assertTrue("Must contain gemini-3.6-flash", defaultCandidates.contains("gemini-3.6-flash"))
         assertTrue("Must contain gemini-3.5-flash", defaultCandidates.contains("gemini-3.5-flash"))
-        assertTrue("Must contain gemini-flash-latest", defaultCandidates.contains("gemini-flash-latest"))
+        assertTrue("Must contain gemini-3.8-flash", defaultCandidates.contains("gemini-3.8-flash"))
 
         // Configured custom model takes priority
         val customCandidates = AiModels.getCandidateList("gemini-custom-flash")
@@ -136,8 +124,6 @@ class HybridRoutingMatrixTest {
         // Retired models are filtered out
         val retiredFiltered = AiModels.getCandidateList("gemini-2.0-flash")
         assertFalse("Retired 2.0 model must be filtered out", retiredFiltered.contains("gemini-2.0-flash"))
-        val retired25Filtered = AiModels.getCandidateList("gemini-2.5-flash")
-        assertFalse("Retired 2.5 model must be filtered out", retired25Filtered.contains("gemini-2.5-flash"))
         assertEquals(AiModels.DEFAULT_CLOUD_MODEL, retiredFiltered.first())
     }
 

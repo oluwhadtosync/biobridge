@@ -12,7 +12,7 @@ import org.junit.Test
 
 class PhiScrubberBoundaryTest {
 
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true; explicitNulls = true }
 
     @Test
     fun testRawMedicalContextScrubbedFromConstraintVector() {

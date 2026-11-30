@@ -7,6 +7,7 @@ import com.example.biobridge.data.model.MovementConstraintVector
 import com.google.firebase.ai.InferenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -14,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) {
     private val tag = "PrivacyFirewall"
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true; explicitNulls = true }
 
     fun stripFences(text: String): String {
         val trimmed = text.trim()
@@ -96,21 +97,26 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             val cleanJson = stripFences(result.text)
             val root = json.parseToJsonElement(cleanJson).jsonObject
             val nanoRedFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
-            val nanoReason = root["redFlagReason"]?.jsonPrimitive?.content
+            val nanoReason = root["redFlagReason"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" && it.isNotBlank() }
 
             // Defense in depth: redFlagDetected = nanoResult || regexResult
             val finalRedFlag = nanoRedFlag || regexRedFlag
-            val finalReason = when {
-                nanoRedFlag && regexRedFlag -> {
-                    listOfNotNull(nanoReason, regexCheck.second)
-                        .flatMap { it.split(";") }
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .joinToString("; ")
+            val finalReason = if (!finalRedFlag) {
+                null
+            } else {
+                when {
+                    nanoRedFlag && regexRedFlag -> {
+                        listOfNotNull(nanoReason, regexCheck.second)
+                            .flatMap { it.split(";") }
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() && it != "null" }
+                            .distinct()
+                            .joinToString("; ")
+                            .ifBlank { "Acute symptom cues detected" }
+                    }
+                    regexRedFlag -> regexCheck.second
+                    else -> nanoReason ?: "Acute symptom cues detected"
                 }
-                regexRedFlag -> regexCheck.second
-                else -> nanoReason
             }
 
             val detectionSource = when {
@@ -167,22 +173,28 @@ class OnDevicePrivacyFirewallService(private val router: HybridBioBridgeRouter) 
             val fbRedFlag = root["redFlagDetected"]?.jsonPrimitive?.booleanOrNull ?: false
             val combinedRedFlag = fbRedFlag || regexRedFlag
 
-            val combinedReason = when {
-                fbRedFlag && regexRedFlag -> {
-                    listOfNotNull(root["redFlagReason"]?.jsonPrimitive?.content, regexCheck.second)
-                        .flatMap { it.split(";") }
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .joinToString("; ")
+            val fbReason = root["redFlagReason"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" && it.isNotBlank() }
+            val combinedReason = if (!combinedRedFlag) {
+                null
+            } else {
+                when {
+                    fbRedFlag && regexRedFlag -> {
+                        listOfNotNull(fbReason, regexCheck.second)
+                            .flatMap { it.split(";") }
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() && it != "null" }
+                            .distinct()
+                            .joinToString("; ")
+                            .ifBlank { "Acute symptom cues detected" }
+                    }
+                    regexRedFlag -> regexCheck.second
+                    else -> fbReason ?: "Acute symptom cues detected"
                 }
-                regexRedFlag -> regexCheck.second
-                else -> root["redFlagReason"]?.jsonPrimitive?.content
             }
 
             MovementConstraintVector(
                 redFlagDetected = combinedRedFlag,
-                redFlagReason = if (combinedRedFlag) combinedReason else null,
+                redFlagReason = combinedReason,
                 detectionSource = "On-device safety rules",
                 intensityCap = if (combinedRedFlag) "REST_ONLY" else (root["intensityCap"]?.jsonPrimitive?.content ?: "LOW_TO_MODERATE"),
                 avoidJointLoad = if (combinedRedFlag) {

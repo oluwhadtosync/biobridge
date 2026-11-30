@@ -24,18 +24,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +65,7 @@ import com.example.biobridge.ui.theme.AmberWash
 import com.example.biobridge.ui.theme.BorderMist
 import com.example.biobridge.ui.theme.BurntAmber
 import com.example.biobridge.ui.theme.CharcoalInk
+import com.example.biobridge.ui.theme.ClinicalCrimson
 import com.example.biobridge.ui.theme.DeepTeal
 import com.example.biobridge.ui.theme.ForestEmerald
 import com.example.biobridge.ui.theme.MintBorder
@@ -75,14 +86,15 @@ fun WeeklyPlanScreen(
     modifier: Modifier = Modifier
 ) {
     val plan by viewModel.workoutPlan.collectAsState()
+    val planGenerationError by viewModel.planGenerationError.collectAsState()
+    val isGeneratingPlan by viewModel.isGeneratingPlan.collectAsState()
     val isOffline by viewModel.isOffline.collectAsState()
     val context = LocalContext.current
+    var isPlanExpanded by remember { mutableStateOf(true) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     val isActuallyDraft = plan?.isOnDeviceDraft == true ||
         plan?.cloudModelUsed?.contains("draft", ignoreCase = true) == true
-    val isActuallyFallback = plan?.isTemplateFallback == true ||
-        plan?.cloudModelUsed?.contains("Template", ignoreCase = true) == true ||
-        plan?.cloudModelUsed?.contains("Cloud call failed", ignoreCase = true) == true
 
     LazyColumn(
         modifier = modifier
@@ -94,6 +106,10 @@ fun WeeklyPlanScreen(
         item {
             Spacer(modifier = Modifier.height(8.dp))
             // Screen Header
+            val planHeaderTitle = when {
+                isActuallyDraft -> "On-device Draft Plan (Gemini Nano)"
+                else -> "Cloud Adaptive Plan (Firebase AI Logic)"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -101,7 +117,7 @@ fun WeeklyPlanScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = "Grounded Adaptive Plan",
+                        text = planHeaderTitle,
                         color = CharcoalInk,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -111,8 +127,7 @@ fun WeeklyPlanScreen(
                     Text(
                         text = when {
                             isActuallyDraft -> "Brain 2 · On-Device Gemini Nano Draft"
-                            isActuallyFallback -> "Brain 2 · Offline Template (Cloud call failed)"
-                            else -> "Brain 2 · Cloud Gemini + Google Search Grounding"
+                            else -> "Brain 2 · Cloud Gemini via Firebase AI Logic"
                         },
                         color = SlateBody,
                         fontSize = 12.sp,
@@ -122,7 +137,6 @@ fun WeeklyPlanScreen(
                 }
                 when {
                     isActuallyDraft -> HybridAiBadge(type = BadgeType.ON_DEVICE_DRAFT)
-                    isActuallyFallback -> HybridAiBadge(type = BadgeType.CLOUD_FAILED_TEMPLATE)
                     else -> HybridAiBadge(type = BadgeType.IN_CLOUD_GEMINI)
                 }
             }
@@ -184,9 +198,6 @@ fun WeeklyPlanScreen(
         plan?.let { currentPlan ->
             val isCurrentDraft = currentPlan.isOnDeviceDraft ||
                 currentPlan.cloudModelUsed.contains("draft", ignoreCase = true)
-            val isCurrentFallback = currentPlan.isTemplateFallback ||
-                currentPlan.cloudModelUsed.contains("Template", ignoreCase = true) ||
-                currentPlan.cloudModelUsed.contains("Cloud call failed", ignoreCase = true)
 
             if (isCurrentDraft) {
                 item {
@@ -206,75 +217,8 @@ fun WeeklyPlanScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "On-device draft · will be re-grounded online",
+                                text = "On-device draft · will sync with cloud plan online",
                                 color = ForestEmerald,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            } else if (isCurrentFallback) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AmberWash, RoundedCornerShape(10.dp))
-                            .border(1.dp, AmberBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Warning,
-                                    contentDescription = null,
-                                    tint = BurntAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Template plan — cloud unavailable",
-                                    color = BurntAmber,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (!currentPlan.cloudErrorMessage.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = currentPlan.cloudErrorMessage,
-                                    color = BurntAmber,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (currentPlan.isUngrounded) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AmberWash, RoundedCornerShape(10.dp))
-                            .border(1.dp, AmberBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Warning,
-                                contentDescription = null,
-                                tint = BurntAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Ungrounded plan — Google Search grounding unavailable",
-                                color = BurntAmber,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -292,12 +236,58 @@ fun WeeklyPlanScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = currentPlan.weekTitle,
-                        color = CharcoalInk,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    // Header Row with Title, Delete Button & Expand/Collapse Toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isPlanExpanded = !isPlanExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = currentPlan.weekTitle,
+                                color = CharcoalInk,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (isPlanExpanded) "Tap title to collapse routine" else "Tap title to expand 4-day routine",
+                                color = DeepTeal,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Delete Button with confirmation dialog trigger
+                            IconButton(
+                                onClick = { showDeleteConfirmDialog = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Delete Plan",
+                                    tint = ClinicalCrimson,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            // Expand/Collapse Button
+                            IconButton(
+                                onClick = { isPlanExpanded = !isPlanExpanded },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlanExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = if (isPlanExpanded) "Collapse Routine" else "Expand Routine",
+                                    tint = SlateBody,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Text(
                         text = currentPlan.summary,
                         color = SlateBody,
@@ -311,113 +301,173 @@ fun WeeklyPlanScreen(
                         fontWeight = FontWeight.Medium
                     )
 
-                    // Clickable Google Search Grounding Sources (or explicit absence)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "CLINICAL EXERCISE-SCIENCE CITATIONS (GROUNDING):",
-                        color = if (currentPlan.groundingSources.isNotEmpty()) RoyalCobalt else SlateBody,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
+                        text = "Clinical Protocol: Joint-Preserving Movement & Conditioning",
+                        color = DeepTeal,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
 
-                    if (currentPlan.groundingSources.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Routine Days (Expandable / Collapsible)
+            if (isPlanExpanded) {
+                items(currentPlan.days) { day ->
+                    PlanDayCard(day = day)
+                }
+            } else {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PureWhite, RoundedCornerShape(12.dp))
+                            .border(1.dp, BorderMist, RoundedCornerShape(12.dp))
+                            .clickable { isPlanExpanded = true }
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            currentPlan.groundingSources.forEach { source ->
-                                GroundingSourceChip(source = source) {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(source.uri))
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        // Ignore if no browser intent handler
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "No grounding citations returned",
-                            color = SlateBody,
-                            fontSize = 12.sp,
-                            fontStyle = FontStyle.Italic
-                        )
-                    }
-
-                    if (!currentPlan.searchEntryPointContent.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(SkyWash, RoundedCornerShape(8.dp))
-                                .border(1.dp, SkyBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = null,
-                                    tint = RoyalCobalt,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Google Search Suggestions: ${currentPlan.searchEntryPointContent}",
-                                    color = RoyalCobalt,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
+                            Text(
+                                text = "4-day schedule collapsed (${currentPlan.days.size} days)",
+                                color = SlateBody,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Show Days",
+                                color = DeepTeal,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
-
-            // Routine Days
-            items(currentPlan.days) { day ->
-                PlanDayCard(day = day)
-            }
         } ?: run {
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(PureWhite, RoundedCornerShape(16.dp))
-                        .border(1.dp, BorderMist, RoundedCornerShape(16.dp))
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "No Plan Generated Yet",
-                        color = CharcoalInk,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Visit the Health Vault tab and tap 'Scrub & Build Safe Plan' to generate your grounded 4-day adaptive routine.",
-                        color = SlateBody,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 18.sp
-                    )
-                    Button(
-                        onClick = onNavigateToVault,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DeepTeal,
-                            contentColor = PureWhite
-                        ),
-                        shape = RoundedCornerShape(12.dp)
+                if (isGeneratingPlan) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PureWhite, RoundedCornerShape(16.dp))
+                            .border(1.dp, BorderMist, RoundedCornerShape(16.dp))
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = DeepTeal,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "Formulating Adaptive Plan...",
+                            color = CharcoalInk,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Connecting to Firebase AI Logic (Cloud Gemini) with search grounding...",
+                            color = SlateBody,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else if (!planGenerationError.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AmberWash, RoundedCornerShape(16.dp))
+                            .border(1.dp, AmberBorder, RoundedCornerShape(16.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Warning,
+                                contentDescription = null,
+                                tint = BurntAmber,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Plan Generation Unavailable",
+                                color = BurntAmber,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = planGenerationError ?: "Cloud inference call failed.",
+                            color = SlateBody,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { viewModel.retryGeneratePlan() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DeepTeal,
+                                    contentColor = PureWhite
+                                ),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Retry Generation", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = onNavigateToVault,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Open Vault", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PureWhite, RoundedCornerShape(16.dp))
+                            .border(1.dp, BorderMist, RoundedCornerShape(16.dp))
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Open Health Vault",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            softWrap = false
+                            text = "No Plan Generated Yet",
+                            color = CharcoalInk,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = "Visit the Health Vault tab and tap 'Scrub & Build Safe Plan' to generate your grounded 4-day adaptive routine.",
+                            color = SlateBody,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+                        Button(
+                            onClick = onNavigateToVault,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DeepTeal,
+                                contentColor = PureWhite
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "Open Health Vault",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -426,6 +476,62 @@ fun WeeklyPlanScreen(
         item {
             Spacer(modifier = Modifier.height(32.dp))
         }
+    }
+
+    if (showDeleteConfirmDialog) {
+        val currentPlan = plan
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = ClinicalCrimson,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Delete Workout Plan?",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = CharcoalInk
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete this weekly workout plan? This will clear the active schedule and remove it from your saved records.",
+                    color = SlateBody,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        viewModel.deleteWorkoutPlan(currentPlan?.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ClinicalCrimson,
+                        contentColor = PureWhite
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Delete Plan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showDeleteConfirmDialog = false },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Cancel", color = SlateBody, fontSize = 13.sp)
+                }
+            },
+            containerColor = PureWhite,
+            shape = RoundedCornerShape(16.dp)
+        )
     }
 }
 

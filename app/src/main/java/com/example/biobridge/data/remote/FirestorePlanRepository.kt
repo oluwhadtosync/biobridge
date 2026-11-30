@@ -101,6 +101,15 @@ class FirestorePlanRepository(private val authRepository: AuthRepository) {
         }
     }
 
+    suspend fun deleteWorkoutPlan(planId: String) {
+        try {
+            userDocRef.collection("workoutPlans").document(planId).delete().await()
+            Log.d(tag, "Workout plan deleted from Firestore: $planId")
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to delete workout plan from Firestore: ${e.message}")
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeLatestWorkoutPlan(): Flow<WorkoutPlan?> =
         authRepository.currentUser.flatMapLatest { user ->

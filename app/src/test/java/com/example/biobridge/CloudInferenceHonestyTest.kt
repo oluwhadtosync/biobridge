@@ -15,12 +15,12 @@ import org.junit.Test
 class CloudInferenceHonestyTest {
 
     @Test
-    fun testCloudExceptionYieldsTemplateSourceAndEmptyGroundingSources() = runBlocking {
+    fun testCloudExceptionYieldsCloudFailedSourceAndEmptyGroundingSources() = runBlocking {
         val router = HybridBioBridgeRouter(null)
         val initialCloudCount = router.cloudInferenceCount.value
 
         // In a JVM unit test without FirebaseApp initialized, Firebase.ai will throw an Exception.
-        // HybridBioBridgeRouter must catch this and return honest CLOUD_FAILED_TEMPLATE.
+        // HybridBioBridgeRouter must catch this and return honest CLOUD_FAILED (no fake template plan).
         val testPrompt = "Test prompt for grounded exercise planner"
         val expectedAttemptedBytes = testPrompt.toByteArray(Charsets.UTF_8).size.toLong()
 
@@ -35,9 +35,10 @@ class CloudInferenceHonestyTest {
 
         // 1. Source must NEVER be falsified as IN_CLOUD
         assertNotEquals("IN_CLOUD", result.inferenceSource)
-        assertEquals("CLOUD_FAILED_TEMPLATE", result.inferenceSource)
-        assertEquals("Offline Template (Cloud call failed)", result.modelName)
-        assertFalse("Fallback must not claim hardware acceleration", result.isHardwareAccelerated)
+        assertEquals("CLOUD_FAILED", result.inferenceSource)
+        assertEquals("Cloud Unavailable", result.modelName)
+        assertEquals("", result.text)
+        assertFalse("Failure must not claim hardware acceleration", result.isHardwareAccelerated)
 
         // 2. Grounding sources must be EMPTY (no fabricated AHA/CDC/APTA citations)
         assertTrue("Grounding sources must be empty when cloud call fails", result.groundingSources.isEmpty())
@@ -49,42 +50,32 @@ class CloudInferenceHonestyTest {
         // 4. Telemetry log must record the failure honestly
         val latestLog = router.telemetryLogs.value.firstOrNull()
         assertTrue("Telemetry log must be recorded", latestLog != null)
-        assertEquals("CLOUD_FAILED_TEMPLATE", latestLog?.actualInferenceSource)
+        assertEquals("CLOUD_FAILED", latestLog?.actualInferenceSource)
         assertTrue("Telemetry snippet must log cloud error", latestLog?.outputSnippet?.contains("Cloud Error") == true)
     }
 
-    @Test
-    fun testCloudPlannerProducesTemplateFallbackPlanWithEmptySourcesOnException() = runBlocking {
-        val router = HybridBioBridgeRouter(null)
-        val planner = CloudExercisePlannerService(router)
+    @Test(expected = IllegalStateException::class)
+    fun testCloudPlannerThrowsHonestExceptionAndRefusesToGenerateFakePlanOnFailure() {
+        runBlocking {
+            val router = HybridBioBridgeRouter(null)
+            val planner = CloudExercisePlannerService(router)
 
-        val vector = MovementConstraintVector(
-            redFlagDetected = false,
-            intensityCap = "LOW_TO_MODERATE",
-            avoidJointLoad = listOf("deep_knee_flexion"),
-            cardioMode = "steady_state_low_breath_strain",
-            maxSessionMinutes = 25,
-            redactedTagCount = 2
-        )
+            val vector = MovementConstraintVector(
+                redFlagDetected = false,
+                intensityCap = "LOW_TO_MODERATE",
+                avoidJointLoad = listOf("deep_knee_flexion"),
+                cardioMode = "steady_state_low_breath_strain",
+                maxSessionMinutes = 25,
+                redactedTagCount = 2
+            )
 
-        val plan = planner.generateGroundedPlan(
-            vector = vector,
-            cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
-            enableGrounding = true,
-            isOffline = false
-        )
-
-        // Must be marked as template fallback
-        assertTrue("Plan must be flagged as template fallback", plan.isTemplateFallback)
-
-        // Must NOT attach fabricated grounding citations
-        assertTrue("Grounding sources must be empty on cloud failure", plan.groundingSources.isEmpty())
-
-        // Model name must honestly indicate cloud call failed
-        assertEquals("Offline Template (Cloud call failed)", plan.cloudModelUsed)
-
-        // Must produce consistent 4-day schedule
-        assertEquals(4, plan.days.size)
-        assertTrue(plan.summary.contains("4-day"))
+            // Must throw IllegalStateException on failure, refusing to synthesize fake/template workout routines
+            planner.generateGroundedPlan(
+                vector = vector,
+                cloudModelName = AiModels.DEFAULT_CLOUD_MODEL,
+                enableGrounding = true,
+                isOffline = false
+            )
+        }
     }
 }

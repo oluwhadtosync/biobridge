@@ -82,10 +82,15 @@ class BioBridgeApp : Application() {
         )
         queueCoordinator.startObserving()
 
-        // 3. Silent Anonymous Auth (Guest Mode) on launch & Remote Config fetch
-        appScope.launch {
+        // 3. Silent Anonymous Auth (Guest Mode) on launch, Remote Config fetch & Background Cloud Model Resolution
+        appScope.launch(Dispatchers.IO) {
             authRepository.ensureAuthenticated()
             remoteConfigManager.forceFetchAndActivate()
+            try {
+                hybridRouter.resolveActiveCloudModel(remoteConfigManager.configState.value.cloudModelName)
+            } catch (e: Exception) {
+                Log.w(tag, "Background cloud model resolution note: ${e.message}")
+            }
             connectivityObserver.isOnlineEffective.collect { online ->
                 if (online && authRepository.currentUser.value == null) {
                     authRepository.ensureAuthenticated()

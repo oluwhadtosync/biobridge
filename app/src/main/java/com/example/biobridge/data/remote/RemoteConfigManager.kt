@@ -15,7 +15,6 @@ import kotlinx.coroutines.tasks.await
 data class BioBridgeConfigValues(
     val readinessScaleDownThreshold: Long = 60L,
     val cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
-    val enableSearchGrounding: Boolean = true,
     val onDeviceModelOption: String = "STABLE",
     val defaultWeeklyDays: Long = 4L,
     val lastSyncTimestamp: Long = System.currentTimeMillis()
@@ -59,7 +58,6 @@ class RemoteConfigManager {
         }
         val rawModel = remoteConfig.getString("cloud_model_name").ifBlank { AiModels.DEFAULT_CLOUD_MODEL }
         val model = if (rawModel == "gemini-2.0-flash" || rawModel == "gemini-2.5-flash") AiModels.DEFAULT_CLOUD_MODEL else rawModel
-        val grounding = remoteConfig.getBoolean("enable_search_grounding")
         val modelOption = remoteConfig.getString("on_device_model_option").ifBlank { "STABLE" }
         val days = remoteConfig.getLong("default_weekly_days").let {
             if (it <= 0) 4L else it
@@ -68,7 +66,6 @@ class RemoteConfigManager {
         val values = BioBridgeConfigValues(
             readinessScaleDownThreshold = threshold,
             cloudModelName = model,
-            enableSearchGrounding = grounding,
             onDeviceModelOption = modelOption,
             defaultWeeklyDays = days,
             lastSyncTimestamp = System.currentTimeMillis()

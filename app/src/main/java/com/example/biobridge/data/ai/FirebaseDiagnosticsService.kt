@@ -4,7 +4,6 @@ package com.example.biobridge.data.ai
 
 import android.content.Context
 import android.util.Log
-import com.example.biobridge.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.InferenceMode
@@ -53,14 +52,31 @@ class FirebaseDiagnosticsService(private val context: Context? = null) {
         // 1. Firebase App initialized + project ID
         try {
             val app = FirebaseApp.getInstance()
-            val projectId = app.options.projectId
-            if (!projectId.isNullOrBlank()) {
-                results.add(DiagnosticItem("Firebase Core", true, "PASS: Initialized (Project: $projectId)"))
+            val pkg = context?.packageName ?: "unknown"
+            val projectId = app.options.projectId ?: "none"
+            val appId = app.options.applicationId ?: "none"
+            val apiKey = app.options.apiKey ?: ""
+            val keyLast4 = if (apiKey.length >= 4) apiKey.takeLast(4) else apiKey
+
+            if (!app.options.projectId.isNullOrBlank()) {
+                results.add(
+                    DiagnosticItem(
+                        title = "Firebase Core",
+                        passed = true,
+                        detail = "PASS: Initialized (pkg=$pkg, project=$projectId, appId=$appId, apiKey=...$keyLast4)"
+                    )
+                )
             } else {
-                results.add(DiagnosticItem("Firebase Core", false, "FAIL: Initialized but options.projectId is blank"))
+                results.add(
+                    DiagnosticItem(
+                        title = "Firebase Core",
+                        passed = false,
+                        detail = "FAIL: Initialized but options.projectId is blank (pkg=$pkg, appId=$appId, apiKey=...$keyLast4)"
+                    )
+                )
             }
         } catch (e: Exception) {
-            results.add(DiagnosticItem("Firebase Core", false, "FAIL: ${e.message ?: "FirebaseApp not initialized"}"))
+            results.add(DiagnosticItem("Firebase Core", false, "FAIL: ${describeError(e)}"))
         }
 
         // 2. App Check token fetch (FirebaseAppCheck.getAppCheckToken(false))
@@ -130,9 +146,7 @@ class FirebaseDiagnosticsService(private val context: Context? = null) {
                     results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", true, "PASS: Resolved candidate ($candidate) connected (MAX_TOKENS)"))
                     break
                 } else {
-                    val errName = e.javaClass.simpleName
-                    results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", false, "FAIL: $errName - ${e.message} (FinishReason: ${finishReason?.name})"))
-                    break
+                    results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", false, "FAIL: ${describeError(e)} (FinishReason: ${finishReason?.name})"))
                 }
             } catch (e: Exception) {
                 val rawMsg = e.message ?: "No error message"
@@ -141,54 +155,7 @@ class FirebaseDiagnosticsService(private val context: Context? = null) {
                     Log.d(tag, "Candidate model '$candidate' not found (404). Trying next candidate.")
                     continue
                 }
-                val errName = e.javaClass.simpleName
-                val classified = when {
-                    rawMsg.contains("API has not been used", ignoreCase = true) ||
-                    rawMsg.contains("API not enabled", ignoreCase = true) ->
-                        "$errName: API not enabled (Enable Gemini Developer API in Google Cloud Console)"
-                    rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ->
-                        "$errName: PERMISSION_DENIED (Verify API key / billing / project access)"
-                    rawMsg.contains("App Check", ignoreCase = true) ||
-                    rawMsg.contains("403", ignoreCase = true) ->
-                        "$errName: App Check token rejected (Ensure App Check enforcement is disabled for judging)"
-                    rawMsg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
-                    rawMsg.contains("quota", ignoreCase = true) ||
-                    rawMsg.contains("429", ignoreCase = true) ->
-                        "$errName: Quota exceeded / Rate limited on Gemini Developer API"
-                    else -> "$errName: $rawMsg"
-                }
-
-                // If Firebase.ai ping threw an exception, check if direct REST endpoint succeeds
-                val customKey = BuildConfig.GEMINI_API_KEY.trim()
-                if (customKey.isNotBlank()) {
-                    try {
-                        val restStart = System.currentTimeMillis()
-                        val url = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=$customKey")
-                        val conn = url.openConnection() as java.net.HttpURLConnection
-                        conn.requestMethod = "POST"
-                        conn.setRequestProperty("Content-Type", "application/json")
-                        conn.connectTimeout = 8000
-                        conn.readTimeout = 8000
-                        conn.doOutput = true
-                        conn.outputStream.use { os ->
-                            os.write("""{"contents":[{"parts":[{"text":"Reply with OK"}]}],"generationConfig":{"maxOutputTokens":256}}""".toByteArray(Charsets.UTF_8))
-                        }
-                        if (conn.responseCode in 200..299) {
-                            val restLatency = System.currentTimeMillis() - restStart
-                            resolvedCandidate = candidate
-                            context?.let { ctx ->
-                                (ctx.applicationContext as? com.example.biobridge.BioBridgeApp)?.hybridRouter?.cacheResolvedCloudModel(candidate)
-                            }
-                            results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", true, "PASS: Resolved candidate ($candidate) in ${restLatency}ms (via Direct Endpoint)"))
-                            break
-                        }
-                    } catch (restEx: Exception) {
-                        Log.w(tag, "Diagnostic direct REST ping fallback error: ${restEx.message}")
-                    }
-                }
-
-                results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", false, "FAIL: $classified"))
-                break
+                results.add(DiagnosticItem("Cloud Gemini Ping ($candidate)", false, "FAIL: ${describeError(e)}"))
             }
         }
         if (resolvedCandidate == null && results.none { it.title.startsWith("Cloud Gemini Ping") }) {

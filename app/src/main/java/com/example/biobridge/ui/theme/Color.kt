@@ -23,7 +23,7 @@ val ForestEmerald = Color(0xFF047857)
 val MintWash = Color(0xFFE6F6EF)
 val MintBorder = Color(0xFFA7F3D0)
 
-// 2. In-Cloud (Cloud Gemini + Search Grounding)
+// 2. In-Cloud (Cloud Gemini via Firebase AI Logic)
 val RoyalCobalt = Color(0xFF1D4ED8)
 val SkyWash = Color(0xFFEBF2FE)
 val SkyBorder = Color(0xFFBFDBFE)

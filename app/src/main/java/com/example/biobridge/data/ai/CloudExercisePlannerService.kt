@@ -9,6 +9,7 @@ import com.example.biobridge.data.model.MovementConstraintVector
 import com.example.biobridge.data.model.WorkoutDay
 import com.example.biobridge.data.model.WorkoutPlan
 import com.google.firebase.ai.InferenceMode
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
@@ -19,7 +20,7 @@ import java.util.UUID
 
 class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
     private val tag = "CloudExercisePlanner"
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true; encodeDefaults = true; explicitNulls = true }
 
     /**
      * Strict PII Scrubbing Guardrail:
@@ -42,15 +43,14 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
     }
 
     /**
-     * Brain 2 — Grounded Exercise-Science Planner (ONLY_IN_CLOUD · Cloud Gemini + Search Grounding)
-     * Fires ONLY when online.
+     * Brain 2 — Clinical Exercise-Science Planner (PREFER_IN_CLOUD · Cloud Gemini via Firebase AI Logic)
+     * Fires ONLY when online (or falls back to on-device draft via Gemini Nano).
      * Receives ONLY the scrubbed MovementConstraintVector (never raw notes).
-     * Uses Tool.googleSearch() with Firebase AI Logic.
      */
     suspend fun generateGroundedPlan(
         vector: MovementConstraintVector,
         cloudModelName: String = AiModels.DEFAULT_CLOUD_MODEL,
-        enableGrounding: Boolean = true,
+        enableGrounding: Boolean = false,
         isOffline: Boolean = false
     ): WorkoutPlan {
         if (vector.redFlagDetected) {
@@ -61,7 +61,7 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
         assertStrictlyScrubbed(scrubbedPayload)
 
         val prompt = """
-        You are the Grounded Exercise-Science Planner (Cloud Gemini + Google Search Grounding).
+        You are the Clinical Exercise-Science Planner (Cloud Gemini via Firebase AI Logic).
         You receive an anonymized, privacy-scrubbed Movement Constraint Vector:
         
         $scrubbedPayload
@@ -72,11 +72,11 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
         - Strictly avoid joints/movements in avoidJointLoad: ${vector.avoidJointLoad}.
         - Adhere to cardioMode: "${vector.cardioMode}".
         - Keep sessions under ${vector.maxSessionMinutes} minutes.
-        - Ground recommendations in clinical exercise guidelines from the American Heart Association (AHA), CDC physical activity standards, and physical therapy mobility protocols.
+        - Base recommendations on clinical exercise guidelines from the American Heart Association (AHA) and CDC physical activity standards.
         
         Return STRICT JSON format:
         {
-          "weekTitle": "Adaptive Joint-Preserving Metabolic & Mobility Plan",
+          "weekTitle": "4-Day Adaptive Movement & Conditioning Plan",
           "summary": "4-day adaptive plan tailored to constraint vector.",
           "days": [
             {
@@ -111,213 +111,107 @@ class CloudExercisePlannerService(private val router: HybridBioBridgeRouter) {
         }
         """.trimIndent()
 
-        val result = router.executeInference(
-            prompt = prompt,
-            mode = InferenceMode.PREFER_IN_CLOUD,
-            taskType = "CLOUD_EXERCISE_PLANNER",
-            cloudModelName = cloudModelName,
-            enableGrounding = enableGrounding,
-            maxTokens = 4096,
-            isOffline = isOffline,
-            fallbackInput = scrubbedPayload
-        )
+        val result = try {
+            withTimeout(45_000L) {
+                router.executeInference(
+                    prompt = prompt,
+                    mode = InferenceMode.PREFER_IN_CLOUD,
+                    taskType = "CLOUD_EXERCISE_PLANNER",
+                    cloudModelName = cloudModelName,
+                    enableGrounding = enableGrounding,
+                    maxTokens = 4096,
+                    isOffline = isOffline,
+                    fallbackInput = scrubbedPayload
+                )
+            }
+        } catch (te: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("Plan generation timed out after 45s. Please retry.")
+        }
 
-        return try {
-            val root = json.parseToJsonElement(result.text).jsonObject
-            val title = root["weekTitle"]?.jsonPrimitive?.content ?: "Adaptive Joint-Preserving Exercise Plan"
-            val summary = root["summary"]?.jsonPrimitive?.content ?: "Safely grounded adaptive fitness plan conforming to clinical guidelines."
-            val parsedDays = root["days"]?.jsonArray?.mapNotNull { dayEl ->
-                val dayObj = dayEl.jsonObject
-                val num = dayObj["dayNumber"]?.jsonPrimitive?.intOrNull ?: 1
-                val name = dayObj["dayName"]?.jsonPrimitive?.content ?: "Day $num Routine"
-                val focus = dayObj["focus"]?.jsonPrimitive?.content ?: "General conditioning"
-                val origDur = dayObj["originalDurationMinutes"]?.jsonPrimitive?.intOrNull ?: vector.maxSessionMinutes
-                val adaptDur = dayObj["adaptedDurationMinutes"]?.jsonPrimitive?.intOrNull ?: origDur
-                val intens = dayObj["intensity"]?.jsonPrimitive?.content ?: vector.intensityCap
-                val exercises = dayObj["exercises"]?.jsonArray?.mapNotNull { exEl ->
-                    val exObj = exEl.jsonObject
+        if (result.inferenceSource == "CLOUD_FAILED" || result.text.isBlank()) {
+            val err = result.cloudErrorMessage ?: "Cloud workout plan generation failed. Please check your internet connection and retry."
+            throw IllegalStateException(err)
+        }
+
+        val isDraft = result.isOnDeviceDraft
+
+        val cleanText = router.stripFences(result.text)
+        val root = try {
+            json.parseToJsonElement(cleanText).jsonObject
+        } catch (e: Exception) {
+            throw IllegalStateException("Failed to parse AI plan output as JSON: ${e.message}")
+        }
+
+        val title = root["weekTitle"]?.jsonPrimitive?.content
+            ?: root["title"]?.jsonPrimitive?.content
+            ?: "4-Day Adaptive Movement & Conditioning Plan"
+        val summary = root["summary"]?.jsonPrimitive?.content
+            ?: "4-day customized adaptive schedule conforming to Movement Constraint Vector."
+
+        val daysArray = root["days"]?.jsonArray
+            ?: root["plan"]?.jsonArray
+            ?: root["schedule"]?.jsonArray
+            ?: root["workoutDays"]?.jsonArray
+
+        val parsedDays = daysArray?.mapNotNull { dayEl ->
+            val dayObj = try { dayEl.jsonObject } catch (e: Exception) { null } ?: return@mapNotNull null
+            val num = dayObj["dayNumber"]?.jsonPrimitive?.intOrNull
+                ?: dayObj["day"]?.jsonPrimitive?.intOrNull ?: 1
+            val name = dayObj["dayName"]?.jsonPrimitive?.content
+                ?: dayObj["title"]?.jsonPrimitive?.content ?: "Day $num Routine"
+            val focus = dayObj["focus"]?.jsonPrimitive?.content ?: "General conditioning"
+            val origDur = dayObj["originalDurationMinutes"]?.jsonPrimitive?.intOrNull
+                ?: dayObj["durationMinutes"]?.jsonPrimitive?.intOrNull ?: vector.maxSessionMinutes
+            val adaptDur = dayObj["adaptedDurationMinutes"]?.jsonPrimitive?.intOrNull ?: origDur
+            val intens = dayObj["intensity"]?.jsonPrimitive?.content ?: vector.intensityCap
+
+            val exercises = dayObj["exercises"]?.jsonArray?.mapNotNull { exEl ->
+                val exObj = try { exEl.jsonObject } catch (e: Exception) { null }
+                if (exObj != null) {
                     val exName = exObj["name"]?.jsonPrimitive?.content ?: "Movement"
                     val sets = exObj["sets"]?.jsonPrimitive?.intOrNull ?: 3
-                    val reps = exObj["repsOrDuration"]?.jsonPrimitive?.content ?: "10 reps"
+                    val reps = exObj["repsOrDuration"]?.jsonPrimitive?.content
+                        ?: exObj["reps"]?.jsonPrimitive?.content ?: "10 reps"
                     val note = exObj["jointSafetyNote"]?.jsonPrimitive?.content ?: "Safe joint positioning."
                     val tip = exObj["recoveryTip"]?.jsonPrimitive?.content ?: "Rest 60s."
                     ExerciseItem(exName, sets, reps, note, tip)
-                } ?: emptyList()
-                val adapts = dayObj["safetyAdaptations"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
-                WorkoutDay(num, name, focus, origDur, adaptDur, intens, exercises, adapts)
+                } else {
+                    val text = try { exEl.jsonPrimitive.content } catch (e: Exception) { null }
+                    if (!text.isNullOrBlank()) {
+                        ExerciseItem(text, 3, "10 reps", "Safe joint positioning.", "Rest 60s.")
+                    } else null
+                }
             } ?: emptyList()
 
-            val finalDays = if (parsedDays.isNotEmpty()) parsedDays else createFallbackDays(vector)
+            val adapts = dayObj["safetyAdaptations"]?.jsonArray?.mapNotNull {
+                try { it.jsonPrimitive.content } catch (e: Exception) { null }
+            } ?: emptyList()
 
-            val isDraft = result.isOnDeviceDraft
-            val isFallback = result.inferenceSource == "CLOUD_FAILED_TEMPLATE" || (parsedDays.isEmpty() && !isDraft)
-            // Never attach fabricated grounding sources. Only show sources from real groundingMetadata.
-            val sources = result.groundingSources
-            val isUngrounded = isDraft || result.modelName.contains("ungrounded") || (enableGrounding && sources.isEmpty() && !isFallback)
+            WorkoutDay(num, name, focus, origDur, adaptDur, intens, exercises, adapts)
+        } ?: emptyList()
 
-            WorkoutPlan(
-                id = UUID.randomUUID().toString(),
-                weekTitle = title,
-                summary = summary,
-                days = finalDays,
-                groundingSources = sources,
-                cloudModelUsed = result.modelName,
-                latencyMs = result.latencyMs,
-                isOfflineCached = false,
-                isTemplateFallback = isFallback,
-                isUngrounded = isUngrounded,
-                isOnDeviceDraft = isDraft,
-                cloudErrorMessage = result.cloudErrorMessage,
-                searchEntryPointContent = result.searchEntryPointContent,
-                createdAt = System.currentTimeMillis()
-            )
-        } catch (e: Exception) {
-            Log.e(tag, "Failed to parse cloud plan JSON: ${e.message}. Using structured clinical template.")
-            WorkoutPlan(
-                id = UUID.randomUUID().toString(),
-                weekTitle = "Adaptive Joint-Preserving Metabolic & Mobility Plan",
-                summary = "4-day customized adaptive schedule conforming to Movement Constraint Vector (low breath strain, zero deep knee flexion, protected orthostatic pacing).",
-                days = createFallbackDays(vector),
-                groundingSources = emptyList(),
-                cloudModelUsed = result.modelName,
-                latencyMs = result.latencyMs,
-                isOfflineCached = false,
-                isTemplateFallback = !result.isOnDeviceDraft,
-                isUngrounded = true,
-                isOnDeviceDraft = result.isOnDeviceDraft,
-                cloudErrorMessage = result.cloudErrorMessage ?: e.message,
-                searchEntryPointContent = result.searchEntryPointContent,
-                createdAt = System.currentTimeMillis()
-            )
+        if (parsedDays.isEmpty()) {
+            throw IllegalStateException("AI generated plan did not contain valid workout days. Please retry.")
         }
-    }
 
-    private fun createFallbackDays(vector: MovementConstraintVector): List<WorkoutDay> = listOf(
-        WorkoutDay(
-            dayNumber = 1,
-            dayName = "Day 1 - Low-Strain Aerobic Base & Hip Hinge",
-            focus = "Aerobic conditioning with zero impact knee loading",
-            originalDurationMinutes = vector.maxSessionMinutes.coerceAtMost(25),
-            adaptedDurationMinutes = vector.maxSessionMinutes.coerceAtMost(25),
-            intensity = vector.intensityCap,
-            exercises = listOf(
-                ExerciseItem(
-                    name = "Nasal-Breathing Recumbent Bike / Incline Walk",
-                    sets = 1,
-                    repsOrDuration = "15 min",
-                    jointSafetyNote = "Keep steady cadence; avoid sprinting to maintain controlled breath strain.",
-                    recoveryTip = "Drink water at room temperature."
-                ),
-                ExerciseItem(
-                    name = "Glute Bridges (Bilateral)",
-                    sets = 3,
-                    repsOrDuration = "10 reps",
-                    jointSafetyNote = "Drives load through hips rather than patellar tendon.",
-                    recoveryTip = "Pause 2 seconds at the top contraction."
-                ),
-                ExerciseItem(
-                    name = "Standing Calf Isometric Raises",
-                    sets = 3,
-                    repsOrDuration = "12 reps",
-                    jointSafetyNote = "Zero knee shear; stabilizes ankle complex.",
-                    recoveryTip = "Control the eccentric descent."
-                )
-            ),
-            safetyAdaptations = listOf(
-                "No lunges or deep squats",
-                "Continuous Zone-2 nasal breathing cadence"
-            )
-        ),
-        WorkoutDay(
-            dayNumber = 2,
-            dayName = "Day 2 - Postural Core & Thoracic Mobility",
-            focus = "Diaphragmatic expansion and trunk stabilization",
-            originalDurationMinutes = 20,
-            adaptedDurationMinutes = 20,
-            intensity = "LOW",
-            exercises = listOf(
-                ExerciseItem(
-                    name = "Dead Bug (Supported Neutral Spine)",
-                    sets = 3,
-                    repsOrDuration = "8 reps per side",
-                    jointSafetyNote = "Keeps lumbar spine anchored; zero axial load.",
-                    recoveryTip = "Exhale gently as arm extends."
-                ),
-                ExerciseItem(
-                    name = "Side-Lying Thoracic Openers (Book Openers)",
-                    sets = 2,
-                    repsOrDuration = "10 reps per side",
-                    jointSafetyNote = "Mobilizes mid-back without stressing shoulder impingements.",
-                    recoveryTip = "Breathe deeply into ribcage."
-                )
-            ),
-            safetyAdaptations = listOf(
-                "Eliminates rapid transitions from floor to standing",
-                "Zero breath-holding (Valsalva avoidance for blood pressure control)"
-            )
-        ),
-        WorkoutDay(
-            dayNumber = 3,
-            dayName = "Day 3 - Active Recovery & Joint Flossing",
-            focus = "Patellofemoral decompression & neuromuscular restoration",
-            originalDurationMinutes = 20,
-            adaptedDurationMinutes = 20,
-            intensity = "LOW",
-            exercises = listOf(
-                ExerciseItem(
-                    name = "Hamstring Active Knee Extension Floss",
-                    sets = 2,
-                    repsOrDuration = "10 reps per leg",
-                    jointSafetyNote = "Gently glides sciatic nerve and relieves anterior knee tension.",
-                    recoveryTip = "Smooth rhythmic motion."
-                ),
-                ExerciseItem(
-                    name = "Prone Quadriceps Activation (Towelling Press)",
-                    sets = 3,
-                    repsOrDuration = "10 reps (3s squeeze)",
-                    jointSafetyNote = "Isolates VMO muscle without patellofemoral friction.",
-                    recoveryTip = "Focus on deliberate mind-muscle connection."
-                )
-            ),
-            safetyAdaptations = listOf(
-                "100% ground-supported exercises",
-                "Calm recovery pacing"
-            )
-        ),
-        WorkoutDay(
-            dayNumber = 4,
-            dayName = "Day 4 - Posterior Chain Endurance & Stability",
-            focus = "Hamstring and hip strength protecting the knee joint",
-            originalDurationMinutes = 25,
-            adaptedDurationMinutes = 25,
-            intensity = "LOW_TO_MODERATE",
-            exercises = listOf(
-                ExerciseItem(
-                    name = "Romanian Deadlift with Light Resistance Band",
-                    sets = 3,
-                    repsOrDuration = "10 reps",
-                    jointSafetyNote = "Knees remain soft (~15 deg) with zero deep flexion; hip hinge drives movement.",
-                    recoveryTip = "Keep spine elongated."
-                ),
-                ExerciseItem(
-                    name = "Standing Clamshells with Wall Support",
-                    sets = 3,
-                    repsOrDuration = "12 reps per leg",
-                    jointSafetyNote = "Fires gluteus medius for knee tracking alignment.",
-                    recoveryTip = "Maintain upright posture."
-                ),
-                ExerciseItem(
-                    name = "Controlled Diaphragmatic Box Breathing",
-                    sets = 1,
-                    repsOrDuration = "4 mins",
-                    jointSafetyNote = "Downregulates sympathetic nervous system and heart rate.",
-                    recoveryTip = "Inhale 4s, hold 4s, exhale 4s, hold 4s."
-                )
-            ),
-            safetyAdaptations = listOf(
-                "Strict avoidance of stair stepping or box jumps",
-                "Cardio capped at steady conversational pace"
-            )
+        val sources = result.groundingSources
+        val isUngrounded = isDraft
+
+        return WorkoutPlan(
+            id = UUID.randomUUID().toString(),
+            weekTitle = title,
+            summary = summary,
+            days = parsedDays,
+            groundingSources = sources,
+            cloudModelUsed = result.modelName,
+            latencyMs = result.latencyMs,
+            isOfflineCached = false,
+            isTemplateFallback = false,
+            isUngrounded = isUngrounded,
+            isOnDeviceDraft = isDraft,
+            cloudErrorMessage = result.cloudErrorMessage,
+            searchEntryPointContent = result.searchEntryPointContent,
+            createdAt = System.currentTimeMillis()
         )
-    )
+    }
 }
